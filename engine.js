@@ -111,7 +111,7 @@ export class Game {
     const levels = this.levels[this.turn]
     levels[id] = (levels[id] || 0) + 1
     this.pending = false
-    this.#checkForMate()
+    this.#checkPosition()
     return true
   }
 
@@ -135,15 +135,29 @@ export class Game {
     else this.result = 'Draw by stalemate'
   }
 
+  #checkPosition(capture = false) {
+    this.#checkForMate(capture)
+    if (this.result || !this.chess.isInsufficientMaterial()) return
+    // Two or more same-color bishops can still mate if a bishop can
+    // change square color. Resolve a potential color-changing pick first.
+    const bishops = this.chess.board().flat().filter(piece => piece?.type === 'b')
+    const canSwitch = ({ color }) => {
+      const drafting = capture && color === this.turn
+      return ['force', 'ice', 'castle', 'warp'].some(id =>
+        this.levels[color][id] || (drafting && this.canPick(id)))
+    }
+    if (bishops.length >= 2 && bishops.some(canSwitch)) return
+    this.result = 'Draw by insufficient material'
+  }
+
   #finishTurn(capture = false) {
     // Board edits reset chess.js history. Keep the repetition count across them.
     const key = this.chess.fen().split(' ').slice(0, 4).join(' ')
     const count = (this.#positions.get(key) || 0) + 1
     this.#positions.set(key, count)
-    this.#checkForMate(capture)
+    this.#checkPosition(capture)
     if (this.result) return
-    if (this.chess.isInsufficientMaterial()) this.result = 'Draw by insufficient material'
-    else if (this.chess.isDrawByFiftyMoves()) this.result = 'Draw by fifty-move rule'
+    if (this.chess.isDrawByFiftyMoves()) this.result = 'Draw by fifty-move rule'
     else if (count >= 3) this.result = 'Draw by repetition'
     else this.pending = capture && perks.some(({ id }) => this.canPick(id))
   }

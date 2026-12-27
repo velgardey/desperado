@@ -469,3 +469,38 @@ test('replay from the opening needs only drafted IDs and move coordinates', () =
   assert.equal(game.move('a3', 'b3').perk, 'micro')
   assert.equal(game.chess.fen(), '1nb1kbnr/ppp1pppp/r7/3q4/8/1P6/1PPP1PPP/RNBQKBNR b KQk - 0 4')
 })
+
+test('same-color bishops can still mate with a power that changes square color', () => {
+  const game = position('8/8/8/8/8/1b6/B1k4P/K7 w - - 0 1', {})
+  game.levels.b.force = 1
+  assert.equal(game.expire(), 'h2')
+  assert.ok(game.chess.isInsufficientMaterial())
+  assert.equal(game.result, null)
+  assert.equal(game.move('b3', 'b2').san, 'Bb3-b2#')
+  assert.equal(game.result, 'Black wins by checkmate')
+})
+
+test('a capture leaving same-color bishops waits for a relevant draft before drawing', () => {
+  for (const id of ['force', 'ice', 'castle', 'warp', 'blink']) {
+    const game = new Game('7k/8/8/8/8/1b6/p7/KB6 w - - 0 1')
+    play(game, 'b1a2')
+    assert.ok(game.pending)
+    assert.ok(game.pick(id))
+    assert.equal(game.result, id === 'blink' ? 'Draw by insufficient material' : null)
+  }
+})
+
+test('only a bishop owner can avert the draw, and a lone minor still draws', () => {
+  const draw = 'Draw by insufficient material'
+  const game = position('7k/8/8/8/8/1B6/p7/KB6 w - - 0 1', {})
+  game.levels.b.force = 1
+  play(game, 'b1a2')
+  assert.equal(game.result, draw)
+  assert.equal(game.pending, false)
+  for (const piece of ['B', 'N']) {
+    const lone = position('7k/8/8/8/8/8/7P/K' + piece + '6 w - - 0 1', { force: 1 })
+    assert.equal(lone.expire(), 'h2')
+    assert.equal(lone.result, draw)
+  }
+  assert.equal(new Game('8/8/8/8/8/1b6/B1k5/K7 b - - 0 1').result, draw)
+})
