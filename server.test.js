@@ -1,0 +1,202 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import test from 'node:test'
+import { createApi } from './server.js'
+
+async function arena(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'blitzbreak-'))
+  const dbPath = join(dir, 'test.sqlite')
+  let server, api, base
+  async function start() {
+    api = createApi({ dbPath })
+    server = createServer(api)
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+    base = 'http://127.0.0.1:' + server.address().port + '/api'
+  }
+  async function stop() {
+    await new Promise(resolve => server.close(resolve))
+    api.close()
+  }
+  await start()
+  t.after(async () => {
+    await stop()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  function client() {
+    const headers = { 'X-Blitz': '1', 'Content-Type': 'application/json' }
+    async function request(path, body, status = 200) {
+      const res = await fetch(base + path, {
+        method: body === undefined ? 'GET' : 'POST', headers, body: JSON.stringify(body),
+      })
+      const data = await res.json()
+      assert.equal(res.status, status, path + ' ' + JSON.stringify(data))
+      if (status >= 400) assert.equal(typeof data.error, 'string')
+      if (res.headers.has('set-cookie')) {
+        const set = res.headers.get('set-cookie')
+        assert.match(set, /HttpOnly; SameSite=Strict/)
+        headers.cookie = set.split(';')[0]
+      }
+      return data
+    }
+    return {
+      request, headers,
+      register: name => request('/register', { name, password: 'pass1234' }),
+      me: () => request('/me'),
+      game: (code, status) => request('/game?code=' + code, undefined, status),
+      move: (code, version, from, to, status) => request('/act', { code, version, type: 'move', from, to }, status),
+    }
+  }
+  const a = client(), b = client()
+  await Promise.all([a.register('Carol'), b.register('Max')])
+  async function play() {
+    const { code } = await a.request('/create', {})
+    await b.request('/join', { code })
+    return code
+  }
+  return { a, b, client, dbPath, play, start, stop }
+}
+
+test('account validation, salted credentials, login, revocation and expiry', async t => {
+  const { a, client, dbPath } = await arena(t)
+  const guest = client()
+  const credentials = { name: 'carol', password: 'pass1234' }
+  assert.equal((await guest.me()).user, null)
+  await guest.request('/create', {}, 401)
+  await guest.request('/register', { ...credentials, name: 'Bad Name' }, 400)
+  await guest.request('/register', { ...credentials, password: 'short' }, 400)
+  await guest.request('/register', credentials, 409)
+  await guest.request('/login', { ...credentials, password: 'wrong-password' }, 401)
+  await guest.request('/login', credentials)
+  assert.equal((await guest.me()).user, 'Carol')
+  const old = a.headers.cookie
+  await a.request('/logout', {})
+  a.headers.cookie = old
+  assert.equal((await a.me()).user, null)
+  delete guest.headers['X-Blitz']
+  await guest.request('/logout', {}, 403)
+  assert.equal((await guest.me()).user, 'Carol')
+
+  const db = new DatabaseSync(dbPath)
+  const users = db.prepare('SELECT * FROM users').all()
+  assert.notDeepEqual(users[0].salt, users[1].salt)
+  assert.notDeepEqual(users[0].hash, users[1].hash)
+  db.exec('UPDATE sessions SET expires = 1')
+  db.close()
+  assert.equal((await guest.me()).user, null)
+})
+
+test('reciprocal friendships, multiple friends, invitations and room access', async t => {
+  const { a, b, client } = await arena(t)
+  const c = client()
+  await c.register('Gene')
+  await a.request('/friend', { name: 'Carol' }, 400)
+  await a.request('/friend', { name: 'max' })
+  await a.request('/friend', { name: 'Max' })
+  assert.deepEqual((await a.me()).outgoing, ['Max'])
+  assert.deepEqual((await b.me()).incoming, ['Carol'])
+  await a.request('/create', { friend: 'Max' }, 403)
+  await b.request('/friend', { name: 'Carol' })
+  await c.request('/friend', { name: 'Carol' })
+  await a.request('/friend', { name: 'Gene' })
+  assert.deepEqual((await a.me()).friends.sort(), ['Gene', 'Max'])
+  assert.deepEqual((await b.me()).friends, ['Carol'])
+
+  const { code } = await a.request('/create', { friend: 'MAX' })
+  assert.deepEqual((await b.me()).invites, [{ code, from: 'Carol' }])
+  assert.equal((await a.me()).active, code)
+  assert.equal((await a.game(code)).deadline, null)
+  await b.game(code, 403)
+  await c.request('/join', { code }, 403)
+  await c.request('/cancel', { code }, 403)
+  await a.request('/create', {}, 409)
+  await b.request('/cancel', { code })
+  assert.equal((await a.me()).active, null)
+  const next = await a.request('/create', { friend: 'Max' })
+  await b.request('/join', { code: next.code.toLowerCase() })
+  assert.deepEqual((await b.me()).invites, [])
+  assert.equal((await b.me()).active, next.code)
+  await b.request('/cancel', next, 403)
+  await c.game(next.code, 403)
+  await c.request('/act', { ...next, version: 0, type: 'resign' }, 403)
+  await b.request('/remove', { name: 'Carol' })
+  assert.deepEqual((await a.me()).friends, ['Gene'])
+  assert.equal((await a.me()).active, next.code)
+})
+
+test('server enforces turn, move legality, version and resignation identity', async t => {
+  const { a, b, play } = await arena(t)
+  const code = await play()
+  await b.move(code, 0, 'e2', 'e4', 409)
+  await a.move(code, 0, 'e2', 'e5', 409)
+  await a.request('/act', { code, type: 'expire', version: 0 }, 400)
+  await a.request('/act', { code, type: 'pick', id: 'moon', version: 0 }, 409)
+  const after = await a.move(code, 0, 'e2', 'e4')
+  assert.deepEqual(after.events, [{ type: 'move', from: 'e2', to: 'e4' }])
+  await b.move(code, 0, 'd7', 'd5', 409)
+  await b.move(code, 1, 'd7', 'd5')
+  const pending = await a.move(code, 2, 'e4', 'd5')
+  assert.equal(pending.deadline - pending.now, 45000)
+  await b.move(code, 3, 'd8', 'd5', 409)
+  await b.request('/act', { code, type: 'pick', id: 'bogus', version: 3 }, 409)
+  const picked = await b.request('/act', { code, type: 'pick', id: 'moon', version: 3 })
+  assert.equal(picked.deadline - picked.now, 32000)
+  const final = await a.request('/act', { code, type: 'resign', side: 'b', version: 4 })
+  assert.equal(final.result, 'Black wins by resignation')
+  assert.deepEqual(final.events.at(-1), { type: 'resign', side: 'w' })
+  assert.equal(final.deadline, null)
+  await b.move(code, 5, 'd8', 'd5', 409)
+  assert.deepEqual((await b.me()).history[0].events, final.events)
+  assert.equal((await a.me()).active, null)
+})
+
+test('draw by repetition, checkmate and newest-first match history', async t => {
+  const { a, b, play } = await arena(t)
+  let code = await play()
+  for (let i = 0; i < 8; i += 4) {
+    await a.move(code, i, 'g1', 'f3')
+    await b.move(code, i + 1, 'g8', 'f6')
+    await a.move(code, i + 2, 'f3', 'g1')
+    await b.move(code, i + 3, 'f6', 'g8')
+  }
+  assert.equal((await a.game(code)).result, 'Draw by repetition')
+  code = await play()
+  await a.move(code, 0, 'f2', 'f3')
+  await b.move(code, 1, 'e7', 'e5')
+  await a.move(code, 2, 'g2', 'g4')
+  const end = await b.move(code, 3, 'd8', 'h4')
+  assert.equal(end.result, 'Black wins by checkmate')
+  assert.deepEqual((await b.me()).history.map(game => game.result), [end.result, 'Draw by repetition'])
+})
+
+test('clocks run without clients, auto-pick Moonwalk and catch up across restarts', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() })
+  const { a, b, play, dbPath, stop, start } = await arena(t)
+  const code = await play()
+  await a.move(code, 0, 'e2', 'e4')
+  await b.move(code, 1, 'd7', 'd5')
+  await a.move(code, 2, 'e4', 'd5')
+  const db = new DatabaseSync(dbPath)
+  const stored = () => db.prepare('SELECT * FROM matches WHERE code = ?').get(code)
+  t.mock.timers.tick(44999)
+  assert.equal(JSON.parse(stored().events).length, 3)
+  t.mock.timers.tick(1)
+  assert.deepEqual(JSON.parse(stored().events).at(-1), { type: 'pick', id: 'moon' })
+  assert.equal(stored().deadline, Date.now() + 32000)
+  t.mock.timers.tick(32000)
+  assert.deepEqual(JSON.parse(stored().events).at(-1), { type: 'expire' })
+  await stop()
+  t.mock.timers.tick(65000)
+  await start()
+  assert.equal(JSON.parse(stored().events).length, 7)
+  assert.equal(stored().deadline, Date.now() + 27000)
+  assert.equal((await a.game(code)).events.length, 7)
+  t.mock.timers.tick(3600000)
+  assert.ok(stored().result)
+  assert.equal(stored().deadline, null)
+  assert.equal((await b.me()).history[0].result, stored().result)
+  db.close()
+})
