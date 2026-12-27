@@ -5,14 +5,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
+import { legacyOffer } from './draft.js'
+import { Game, perks } from './engine.js'
 import { createApi } from './server.js'
 
-async function arena(t) {
+async function arena(t, random = () => 0) {
   const dir = mkdtempSync(join(tmpdir(), 'blitzbreak-'))
   const dbPath = join(dir, 'test.sqlite')
   let server, api, base
   async function start() {
-    api = await createApi({ dbPath })
+    api = await createApi({ dbPath, random })
     server = createServer(api)
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
     base = 'http://127.0.0.1:' + server.address().port + '/api'
@@ -140,11 +142,22 @@ test('server enforces turn, move legality, version and resignation identity', as
   assert.deepEqual((await b.request('/game?code=' + code + '&version=0')).events, after.events)
   await b.move(code, 0, 'd7', 'd5', 409)
   await b.move(code, 1, 'd7', 'd5')
-  const pending = await a.move(code, 2, 'e4', 'd5')
+  const forged = ['ghost', 'moon', 'dash']
+  const pending = await a.request('/act', { code, version: 2, type: 'move', from: 'e4', to: 'd5', offer: forged })
+  const { offer } = pending.events.at(-1)
+  assert.notDeepEqual(offer, forged)
+  assert.equal(offer.length, 3)
+  assert.equal(new Set(offer).size, 3)
+  assert.ok(offer.every(id => perks.some(p => p.id === id)))
+  assert.deepEqual((await b.game(code)).events, pending.events)
+  const excluded = perks.find(p => !offer.includes(p.id)).id
+  await b.request('/act', { code, type: 'pick', id: excluded, offer: [excluded], version: 3 }, 409)
+  assert.deepEqual((await b.game(code)).events, pending.events)
   assert.equal(pending.deadline - pending.now, 45000)
   await b.move(code, 3, 'd8', 'd5', 409)
   await b.request('/act', { code, type: 'pick', id: 'bogus', version: 3 }, 409)
-  const picked = await b.request('/act', { code, type: 'pick', id: 'moon', version: 3 })
+  const power = perks.find(p => !p.field && offer.includes(p.id))
+  const picked = await b.request('/act', { code, type: 'pick', id: power.id, version: 3 })
   assert.equal(picked.deadline - picked.now, 32000)
   const final = await a.request('/act', { code, type: 'resign', side: 'b', version: 4 })
   assert.equal(final.result, 'Black wins by resignation')
@@ -174,21 +187,23 @@ test('draw by repetition, checkmate and newest-first match history', async t => 
   assert.deepEqual((await b.me()).history.map(game => game.result), [end.result, 'Draw by repetition'])
 })
 
-test('clocks run without clients, auto-pick Moonwalk and catch up across restarts', async t => {
+test('clocks run without clients, auto-pick the first offer and catch up across restarts', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() })
-  const { a, b, play, dbPath, stop, start } = await arena(t)
+  const { a, b, play, dbPath, stop, start } = await arena(t, () => 0.5)
   const code = await play()
   await a.move(code, 0, 'e2', 'e4')
   await b.move(code, 1, 'd7', 'd5')
-  await a.move(code, 2, 'e4', 'd5')
+  const pending = await a.move(code, 2, 'e4', 'd5')
+  const [first] = pending.events.at(-1).offer
+  assert.notEqual(first, 'moon')
   const db = new DatabaseSync(dbPath)
   const stored = () => db.prepare('SELECT * FROM matches WHERE code = ?').get(code)
   t.mock.timers.tick(44999)
   await new Promise(setImmediate)
-  assert.equal(JSON.parse(stored().events).length, 3)
+  assert.deepEqual(JSON.parse(stored().events), pending.events)
   t.mock.timers.tick(1)
   await new Promise(setImmediate)
-  assert.deepEqual(JSON.parse(stored().events).at(-1), { type: 'pick', id: 'moon' })
+  assert.deepEqual(JSON.parse(stored().events).at(-1), { type: 'pick', id: first })
   assert.equal(stored().deadline, Date.now() + 32000)
   t.mock.timers.tick(32000)
   await new Promise(setImmediate)
@@ -224,8 +239,63 @@ test('online draft timer skips a max-level upgrade', async t => {
     await b.move(code, version + 1, from, to)
     await a.move(code, version + 2, pawn, target)
   }
+  const { offer } = (await b.game(code)).events.at(-1)
+  assert.ok(!offer.includes('moon'))
   await b.request('/act', { code, type: 'pick', id: 'moon', version: 12 }, 409)
   t.mock.timers.tick(45000)
   await new Promise(setImmediate)
-  assert.deepEqual((await a.game(code)).events.at(-1), { type: 'pick', id: 'ghost' })
+  assert.deepEqual((await a.game(code)).events.at(-1), { type: 'pick', id: offer[0] })
+})
+
+test('a pending draft survives reconnect, restart, rejection and a missed deadline without a reroll', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() })
+  let allowRoll = true
+  const { a, b, play, stop, start } = await arena(t, () => {
+    assert.ok(allowRoll)
+    return 0.5
+  })
+  const code = await play()
+  await a.move(code, 0, 'e2', 'e4')
+  await b.move(code, 1, 'd7', 'd5')
+  const { events } = await a.move(code, 2, 'e4', 'd5')
+  const { offer } = events.at(-1)
+  allowRoll = false
+  await stop()
+  await start()
+  assert.deepEqual((await b.game(code)).events, events)
+  const excluded = perks.find(p => !offer.includes(p.id)).id
+  await b.request('/act', { code, type: 'pick', version: 3, id: excluded }, 409)
+  await stop()
+  t.mock.timers.tick(45001)
+  await start()
+  assert.deepEqual((await b.game(code)).events, [...events, { type: 'pick', id: offer[0] }])
+})
+
+test('legacy captures use a stable fallback for new picks and keep historical picks intact', async t => {
+  const { a, b, play, dbPath } = await arena(t, () => 0.5)
+  const code = await play()
+  const events = [
+    { type: 'move', from: 'e2', to: 'e4' },
+    { type: 'move', from: 'd7', to: 'd5' },
+    { type: 'move', from: 'e4', to: 'd5' },
+    { type: 'pick', id: 'wing' },
+    { type: 'move', from: 'd8', to: 'd5' },
+  ]
+  const db = new DatabaseSync(dbPath)
+  db.prepare('UPDATE matches SET events = ? WHERE code = ?').run(JSON.stringify(events), code)
+  db.close()
+  const game = new Game()
+  for (const event of events) {
+    if (event.type === 'move') assert.ok(game.move(event.from, event.to))
+    else {
+      assert.ok(!legacyOffer(game).includes(event.id))
+      assert.ok(game.pick(event.id))
+    }
+  }
+  const offer = legacyOffer(game)
+  const excluded = perks.find(p => !offer.includes(p.id)).id
+  await a.request('/act', { code, type: 'pick', version: 5, id: excluded }, 409)
+  assert.deepEqual((await b.game(code)).events, events)
+  const picked = await a.request('/act', { code, type: 'pick', version: 5, id: offer[1] })
+  assert.deepEqual(picked.events, [...events, { type: 'pick', id: offer[1] }])
 })

@@ -104,6 +104,9 @@ test(
     await b.ok(first, 'act', { ...move, from: 'd7', to: 'd5', version: 1 })
     const draft = await a.ok(second, 'act', { ...move, from: 'e4', to: 'd5', version: 2 })
     assert.equal(draft.deadline - draft.now, 45000)
+    const { offer } = draft.events.at(-1)
+    assert.equal(offer.length, 3)
+    assert.deepEqual((await b.ok(first, 'game?code=' + code)).events, draft.events)
     await first.close()
     await second.close()
 
@@ -117,7 +120,7 @@ test(
     const [x, y] = await Promise.all([worker(), worker()])
     const room = await b.ok(x, 'game?code=' + code)
     assert.equal(room.events.length, 4)
-    assert.deepEqual(room.events.at(-1), { type: 'pick', id: 'moon' })
+    assert.deepEqual(room.events, [...draft.events, { type: 'pick', id: offer[0] }])
     assert.equal(typeof room.deadline, 'number')
     assert.ok(room.deadline > room.now)
     await b.ok(y, 'act', { type: 'resign', version: 4, code })

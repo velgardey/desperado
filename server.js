@@ -5,7 +5,8 @@ import { createServer } from 'node:http'
 import { extname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { Game, perks } from './engine.js'
+import { Game } from './engine.js'
+import { legacyOffer, rollOffer } from './draft.js'
 
 const deriveKey = promisify(scrypt)
 const sessionSeconds = 30 * 86400
@@ -78,6 +79,10 @@ function replay(events) {
   const game = new Game()
   for (const event of events) apply(game, event)
   return game
+}
+
+function pendingOffer(match, game) {
+  return match.events.at(-1).offer ?? legacyOffer(game)
 }
 
 function playerEvent(body, game, side) {
@@ -203,8 +208,12 @@ export async function createApi(options = {}) {
   // An action and its next deadline are committed together. Only the server
   // generates expirations. Replaying the log also restores repetition counts.
   function advance(match, game, event, at) {
+    if (event.type === 'pick') {
+      check(game.pending && pendingOffer(match, game).includes(event.id), 'Choose an offered upgrade.', 409)
+    }
     const applied = apply(game, event)
     check(applied || event.type === 'expire', 'Illegal action.', 409)
+    if (event.type === 'move' && game.pending) event.offer = rollOffer(game, options.random)
     match.events.push(event)
     match.result = game.result
     match.deadline = game.result ? null : at + (game.pending ? 45 : game.seconds) * 1000
@@ -228,7 +237,7 @@ export async function createApi(options = {}) {
     const game = replay(match.events)
     while (match.deadline !== null && match.deadline <= now) {
       const event = game.pending
-        ? { type: 'pick', id: perks.find((p) => game.canPick(p.id)).id }
+        ? { type: 'pick', id: pendingOffer(match, game)[0] }
         : { type: 'expire' }
       advance(match, game, event, match.deadline)
     }
