@@ -245,3 +245,17 @@ test('a position needing two upgrades ends immediately', () => {
   assert.equal(game.pending, false)
   assert.equal(game.result, 'Black wins by checkmate')
 })
+
+test('timeout ties favor the home rank for both sides', () => {
+  const game = new Game()
+  play(game, 'a2a4', 'a7a5')
+  assert.equal(game.expire(), 'b2')
+  assert.equal(game.expire(), 'b7')
+})
+
+test('a pawn can advance twice again on its start rank', () => {
+  const game = new Game()
+  game.levels.w.moon = 1
+  play(game, 'e2e3', 'a7a6', 'e3e2', 'a6a5', 'e2e4')
+  assert.equal(game.chess.get('e4').type, 'p')
+})

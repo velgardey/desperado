@@ -45,13 +45,17 @@ export class Game {
     return this.chess.turn()
   }
 
-  get #inCenter() {
-    return center.some(square => this.chess.get(square)?.color === this.turn)
+  inCenter(side) {
+    return center.some(square => this.chess.get(square)?.color === side)
   }
 
   get seconds() {
-    const { moon = 0, ghost = 0, zone = 0 } = this.levels[this.turn]
-    return Math.min(60, 30 + 2 * (moon + ghost) + (this.#inCenter ? 4 * zone : 0))
+    return this.secondsFor(this.turn)
+  }
+
+  secondsFor(side) {
+    const { moon = 0, ghost = 0, zone = 0 } = this.levels[side]
+    return Math.min(60, 30 + 2 * (moon + ghost) + (this.inCenter(side) ? 4 * zone : 0))
   }
 
   #specialMoves(from, levels = this.levels[this.turn]) {
@@ -59,7 +63,7 @@ export class Game {
     if (piece?.color !== this.turn) return []
     const level = piece.type === 'p' ? levels.moon : piece.type === 'n' ? levels.ghost : 0
     if (!level) return []
-    const range = Math.min(3, level + (levels.zone && this.#inCenter ? 1 : 0))
+    const range = Math.min(3, level + (levels.zone && this.inCenter(this.turn) ? 1 : 0))
     const directions = piece.type === 'p' ? [[0, this.turn === 'w' ? -1 : 1]] : steps
 
     const moves = []
@@ -161,9 +165,11 @@ export class Game {
 
   get victim() {
     if (this.pending || this.result || this.chess.isCheck()) return null
+    // Resolve ties from the player's own home rank, then from file a.
+    const direction = this.turn === 'w' ? 1 : -1
     const candidates = this.chess.board().flat()
       .filter(piece => piece?.color === this.turn && piece.type !== 'k')
-      .sort((a, b) => value[a.type] - value[b.type] || a.square[1] - b.square[1] ||
+      .sort((a, b) => value[a.type] - value[b.type] || direction * (a.square[1] - b.square[1]) ||
         files.indexOf(a.square[0]) - files.indexOf(b.square[0]))
     const [enemyKing] = this.chess.findPiece({ color: other(this.turn), type: 'k' })
     for (const { square } of candidates) {
