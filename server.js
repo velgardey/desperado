@@ -1,19 +1,17 @@
 import { createHash, randomBytes, randomInt, scrypt, timingSafeEqual } from 'node:crypto'
-import { mkdirSync } from 'node:fs'
+import { openDatabase } from './database.js'
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import { homedir } from 'node:os'
-import { dirname, extname, isAbsolute, join, resolve } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import { extname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { Game, perks } from './engine.js'
 
 const deriveKey = promisify(scrypt)
 const sessionSeconds = 30 * 86400
-const digest = token => createHash('sha256').update(token).digest()
+const digest = (token) => createHash('sha256').update(token).digest()
 const same = (a, b) => a && b && a.toLowerCase() === b.toLowerCase()
-const validName = name => typeof name === 'string' && /^[A-Za-z0-9_]{3,20}$/.test(name)
+const validName = (name) => typeof name === 'string' && /^[A-Za-z0-9_]{3,20}$/.test(name)
 
 class ApiError extends Error {
   constructor(status, message) {
@@ -46,9 +44,15 @@ async function readBody(req) {
 }
 
 function cookie(req, token) {
-  const secure = req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https'
-  return 'blitz=' + token + '; Path=/api; HttpOnly; SameSite=Strict; Max-Age=' +
-    (token ? sessionSeconds : 0) + (secure ? '; Secure' : '')
+  const secure =
+    process.env.RENDER === 'true' || req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https'
+  return (
+    'blitz=' +
+    token +
+    '; Path=/api; HttpOnly; SameSite=Strict; Max-Age=' +
+    (token ? sessionSeconds : 0) +
+    (secure ? '; Secure' : '')
+  )
 }
 
 function newCode() {
@@ -58,9 +62,12 @@ function newCode() {
 
 function apply(game, event) {
   switch (event.type) {
-    case 'move': return game.move(event.from, event.to, event.promotion)
-    case 'pick': return game.pick(event.id)
-    case 'expire': return game.expire()
+    case 'move':
+      return game.move(event.from, event.to, event.promotion)
+    case 'pick':
+      return game.pick(event.id)
+    case 'expire':
+      return game.expire()
     case 'resign':
       game.result = (event.side === 'w' ? 'Black' : 'White') + ' wins by resignation'
       return true
@@ -80,7 +87,7 @@ function playerEvent(body, game, side) {
     check(typeof body.id === 'string', 'Invalid power.')
     return { type: 'pick', id: body.id }
   }
-  const square = s => typeof s === 'string' && /^[a-h][1-8]$/.test(s)
+  const square = (s) => typeof s === 'string' && /^[a-h][1-8]$/.test(s)
   check(body.type === 'move' && square(body.from) && square(body.to), 'Invalid move.')
   const event = { type: 'move', from: body.from, to: body.to }
   if (body.promotion !== undefined) {
@@ -90,89 +97,105 @@ function playerEvent(body, game, side) {
   return event
 }
 
-export function createApi({ dbPath = process.env.BLITZ_DB || join(homedir(), '.blitzbreak', 'arena.sqlite') } = {}) {
-  if (dbPath !== ':memory:') {
-    if (!isAbsolute(dbPath)) throw new Error('BLITZ_DB must be an absolute path.')
-    if (resolve(dbPath).startsWith(fileURLToPath(new URL('./', import.meta.url)))) {
-      throw new Error('Keep BLITZ_DB outside the web project.')
-    }
-    mkdirSync(dirname(dbPath), { recursive: true, mode: 0o700 })
-  }
-  const db = new DatabaseSync(dbPath)
-  db.exec(`
-    PRAGMA journal_mode = WAL;
-    CREATE TABLE IF NOT EXISTS users (
-      name TEXT PRIMARY KEY COLLATE NOCASE, salt BLOB NOT NULL, hash BLOB NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS sessions (
-      digest BLOB PRIMARY KEY, user TEXT NOT NULL, expires INTEGER NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS friends (
-      sender TEXT, recipient TEXT, accepted INTEGER NOT NULL DEFAULT 0,
-      PRIMARY KEY (sender, recipient)
-    );
-    CREATE TABLE IF NOT EXISTS matches (
-      code TEXT PRIMARY KEY, w TEXT NOT NULL, b TEXT, friend TEXT,
-      events TEXT NOT NULL DEFAULT '[]', deadline INTEGER, result TEXT, ended INTEGER
-    );
-    CREATE INDEX IF NOT EXISTS deadlines ON matches(deadline) WHERE deadline IS NOT NULL;
-    CREATE INDEX IF NOT EXISTS by_white ON matches(w, ended);
-    CREATE INDEX IF NOT EXISTS by_black ON matches(b, ended);
-  `)
-  const sql = query => db.prepare(query)
+export async function createApi(options = {}) {
+  const db = await openDatabase(options)
   const attempts = new Map()
   async function authenticate(req, res, path, { name, password }) {
     check(validName(name), 'Use 3–20 letters, digits or underscores.')
-    check(typeof password === 'string' && password.length >= 8 && password.length <= 128,
-      'Use a password with 8–128 characters.')
+    check(
+      typeof password === 'string' && password.length >= 8 && password.length <= 128,
+      'Use a password with 8–128 characters.',
+    )
     const now = Date.now()
     for (const [key, limit] of attempts) if (limit.reset <= now) attempts.delete(key)
-    const ip = req.socket.remoteAddress
+    // Only trust the proxy's last hop on Render.
+    const forwarded = req.headers['x-forwarded-for']?.split(',').at(-1).trim()
+    const ip = (process.env.RENDER === 'true' && forwarded) || req.socket.remoteAddress
     const limit = attempts.get(ip) || { reset: now + 60000, count: 0 }
     attempts.set(ip, limit)
     check(++limit.count <= 30, 'Too many attempts. Try again in a minute.', 429)
     const register = path === '/register'
-    const account = register ? null : sql('SELECT * FROM users WHERE name = ?').get(name)
+    const account = register
+      ? null
+      : await db.read((sql) => sql.one('SELECT * FROM users WHERE lower(name) = lower(?)', name))
     const salt = account?.salt || randomBytes(16)
     const hash = await deriveKey(password, salt, 64, { N: 32768, maxmem: 64 * 1024 * 1024 })
-    if (register) {
-      check(sql('INSERT OR IGNORE INTO users VALUES (?, ?, ?)').run(name, salt, hash).changes,
-        'That name is taken.', 409)
-    } else {
+    if (!register) {
       check(account && timingSafeEqual(hash, account.hash), 'Incorrect name or password.', 401)
     }
     const user = account?.name || name
     const token = randomBytes(32).toString('base64url')
-    sql('DELETE FROM sessions WHERE expires <= ?').run(now)
-    sql('INSERT INTO sessions VALUES (?, ?, ?)').run(digest(token), user, now + sessionSeconds * 1000)
+    await db.write(async (sql) => {
+      if (register) {
+        check(
+          await sql.run(
+            'INSERT INTO users (name, salt, hash) VALUES (?, ?, ?) ON CONFLICT DO NOTHING',
+            name,
+            salt,
+            hash,
+          ),
+          'That name is taken.',
+          409,
+        )
+      }
+      await sql.run('DELETE FROM sessions WHERE expires <= ?', now)
+      await sql.run(
+        'INSERT INTO sessions (digest, "user", expires) VALUES (?, ?, ?)',
+        digest(token),
+        user,
+        now + sessionSeconds * 1000,
+      )
+    })
     res.setHeader('Set-Cookie', cookie(req, token))
     return { user }
   }
 
-  const active = user => sql('SELECT code FROM matches WHERE ended IS NULL AND (w = ? OR b = ?)').get(user, user)
-  function dashboard(user) {
+  const active = (sql, user) =>
+    sql.one('SELECT code FROM matches WHERE ended IS NULL AND (w = ? OR b = ?)', user, user)
+  // Avoid sending up to 30 full replays on every lobby poll.
+  async function recentGames(sql, user, known) {
+    const recent = 'FROM matches WHERE ended IS NOT NULL AND (w = ? OR b = ?) ORDER BY ended DESC, rowid DESC'
+    if (
+      known &&
+      known.startsWith(user + ':') &&
+      (await sql.one('SELECT code ' + recent + ' LIMIT 1', user, user))?.code === known.slice(user.length + 1)
+    )
+      return null
+    return sql.all('SELECT code, w, b, result, ended, events ' + recent + ' LIMIT 30', user, user)
+  }
+  async function dashboard(sql, user, known) {
     const data = { user, friends: [], incoming: [], outgoing: [], invites: [], active: null, history: [] }
     if (!user) return data
-    for (const { sender, recipient, accepted } of sql(
-      'SELECT * FROM friends WHERE sender = ? OR recipient = ?').all(user, user)) {
+    const [friends, room, invites, history] = await Promise.all([
+      sql.all('SELECT * FROM friends WHERE sender = ? OR recipient = ?', user, user),
+      active(sql, user),
+      sql.all('SELECT code, w AS "from" FROM matches WHERE friend = ? AND b IS NULL', user),
+      recentGames(sql, user, known),
+    ])
+    for (const { sender, recipient, accepted } of friends) {
       const outgoing = sender === user
       const list = accepted ? data.friends : outgoing ? data.outgoing : data.incoming
       list.push(outgoing ? recipient : sender)
     }
-    data.active = active(user)?.code || null
-    data.invites = sql('SELECT code, w AS "from" FROM matches WHERE friend = ? AND b IS NULL').all(user)
-    data.history = sql(`SELECT code, w, b, result, ended, events FROM matches
-      WHERE ended IS NOT NULL AND (w = ? OR b = ?) ORDER BY ended DESC, rowid DESC LIMIT 30`)
-      .all(user, user).map(row => ({ ...row, events: JSON.parse(row.events) }))
+    data.active = room?.code || null
+    data.invites = invites
+    data.history = history && history.map((row) => ({ ...row, events: JSON.parse(row.events) }))
     return data
   }
 
-  const friendship = (a, b) => sql(`SELECT * FROM friends WHERE
-    (sender = ? AND recipient = ?) OR (sender = ? AND recipient = ?)`).get(a, b, b, a)
-  function findUser(name, user) {
+  const friendship = (sql, a, b) =>
+    sql.one(
+      `SELECT * FROM friends WHERE
+    (sender = ? AND recipient = ?) OR (sender = ? AND recipient = ?)`,
+      a,
+      b,
+      b,
+      a,
+    )
+  async function findUser(sql, name, user) {
     check(validName(name), 'Enter a valid username.')
     check(!same(name, user), 'Choose another player.')
-    const other = sql('SELECT name FROM users WHERE name = ?').get(name)
+    const other = await sql.one('SELECT name FROM users WHERE lower(name) = lower(?)', name)
     check(other, 'Player not found.', 404)
     return other.name
   }
@@ -187,95 +210,165 @@ export function createApi({ dbPath = process.env.BLITZ_DB || join(homedir(), '.b
     match.deadline = game.result ? null : at + (game.pending ? 45 : game.seconds) * 1000
     match.ended = game.result ? at : null
   }
-  function save(match) {
-    sql('UPDATE matches SET events = ?, deadline = ?, result = ?, ended = ? WHERE code = ?')
-      .run(JSON.stringify(match.events), match.deadline, match.result, match.ended, match.code)
+  function save(sql, match) {
+    return sql.run(
+      'UPDATE matches SET events = ?, deadline = ?, result = ?, ended = ? WHERE code = ?',
+      JSON.stringify(match.events),
+      match.deadline,
+      match.result,
+      match.ended,
+      match.code,
+    )
   }
-  let timer, nextDeadline
-  function schedule() {
-    clearTimeout(timer)
-    nextDeadline = sql('SELECT MIN(deadline) AS next FROM matches').get().next
-    if (nextDeadline !== null) {
-      timer = setTimeout(settle, Math.max(1, nextDeadline - Date.now())).unref()
+
+  // Absolute deadlines survive Render restarts. Row locks let an old worker
+  // finish alongside a new worker without applying the same timeout twice.
+  function catchUp(match, now) {
+    if (match.deadline === null || match.deadline > now) return false
+    const game = replay(match.events)
+    while (match.deadline !== null && match.deadline <= now) {
+      const event = game.pending
+        ? { type: 'pick', id: perks.find((p) => game.canPick(p.id)).id }
+        : { type: 'expire' }
+      advance(match, game, event, match.deadline)
     }
+    return true
+  }
+  let timer,
+    nextDeadline,
+    settling,
+    closed = false
+  function arm(at) {
+    if (closed || at == null || nextDeadline <= at) return
+    clearTimeout(timer)
+    nextDeadline = at
+    timer = setTimeout(
+      () =>
+        settle().catch((err) => {
+          console.error('Clock update failed', err.code)
+        }),
+      Math.max(1, at - Date.now()),
+    ).unref()
   }
   function settle() {
-    const now = Date.now()
-    for (const match of sql('SELECT * FROM matches WHERE deadline <= ?').all(now)) {
-      match.events = JSON.parse(match.events)
-      const game = replay(match.events)
-      // Catch up after a restart from the saved deadlines, never from reconnect time.
-      while (match.deadline !== null && match.deadline <= now) {
-        const event = game.pending
-          ? { type: 'pick', id: perks.find(p => !game.canPick || game.canPick(p.id)).id }
-          : { type: 'expire' }
-        advance(match, game, event, match.deadline)
-      }
-      save(match)
-    }
-    schedule()
+    if (settling) return settling
+    clearTimeout(timer)
+    nextDeadline = undefined
+    settling = db
+      .write(async (sql) => {
+        const now = Date.now()
+        const due = await sql.all('SELECT * FROM matches WHERE deadline <= ? ORDER BY code' + sql.lock, now)
+        for (const match of due) {
+          match.events = JSON.parse(match.events)
+          if (catchUp(match, now)) await save(sql, match)
+        }
+        return (await sql.one('SELECT MIN(deadline) AS next FROM matches')).next
+      })
+      .then(arm)
+      .catch((err) => {
+        arm(Date.now() + 2000)
+        throw err
+      })
+      .finally(() => {
+        settling = null
+      })
+    return settling
   }
-  settle()
+  try {
+    await settle()
+  } catch (err) {
+    await db.close()
+    throw err
+  }
 
-  function route(path, user, body) {
-    const now = Date.now()
-    if (nextDeadline !== null && nextDeadline <= now) settle()
-    if (path === '/me') return dashboard(user)
+  async function route(sql, path, user, body) {
+    if (path === '/me') return dashboard(sql, user, body.latest)
     check(user, 'Sign in to play.', 401)
     if (path === '/friend' || path === '/remove') {
-      const other = findUser(body.name, user)
-      const row = friendship(user, other)
+      const other = await findUser(sql, body.name, user)
+      const row = await friendship(sql, user, other)
       if (path === '/remove') {
-        if (row) sql('DELETE FROM friends WHERE sender = ? AND recipient = ?').run(row.sender, row.recipient)
-        sql('DELETE FROM matches WHERE b IS NULL AND ((w = ? AND friend = ?) OR (w = ? AND friend = ?))')
-          .run(user, other, other, user)
+        if (row)
+          await sql.run('DELETE FROM friends WHERE sender = ? AND recipient = ?', row.sender, row.recipient)
+        await sql.run(
+          'DELETE FROM matches WHERE b IS NULL AND ((w = ? AND friend = ?) OR (w = ? AND friend = ?))',
+          user,
+          other,
+          other,
+          user,
+        )
       } else if (!row) {
-        sql('INSERT INTO friends (sender, recipient) VALUES (?, ?)').run(user, other)
+        await sql.run('INSERT INTO friends (sender, recipient) VALUES (?, ?)', user, other)
       } else if (row.recipient === user) {
-        sql('UPDATE friends SET accepted = 1 WHERE sender = ? AND recipient = ?').run(other, user)
+        await sql.run('UPDATE friends SET accepted = 1 WHERE sender = ? AND recipient = ?', other, user)
       }
       return { ok: true }
     }
     if (path === '/create') {
-      check(!active(user), 'Finish your current game first.', 409)
+      check(!(await active(sql, user)), 'Finish your current game first.', 409)
       let friend = null
       if (body.friend !== undefined) {
-        friend = findUser(body.friend, user)
-        check(friendship(user, friend)?.accepted, 'Choose an accepted friend.', 403)
+        friend = await findUser(sql, body.friend, user)
+        check((await friendship(sql, user, friend))?.accepted, 'Choose an accepted friend.', 403)
       }
       const code = newCode()
-      sql('INSERT INTO matches (code, w, friend) VALUES (?, ?, ?)').run(code, user, friend)
+      await sql.run('INSERT INTO matches (code, w, friend) VALUES (?, ?, ?)', code, user, friend)
       return { code }
     }
     const code = typeof body.code === 'string' && body.code.trim().toUpperCase()
     check(code && /^[A-Z0-9]{12}$/.test(code), 'Check the room code.')
-    const match = sql('SELECT * FROM matches WHERE code = ?').get(code)
+    // Match logs are append-only. Polls with the current version only need
+    // the players, result and clock. Mutations always load and lock the log.
+    const poll = path === '/game' && /^\d{1,8}$/.test(body.version)
+    const match = poll
+      ? await sql.one(
+          `SELECT code,w,b,friend,deadline,result,
+          CASE WHEN ${sql.eventCount} = ? THEN NULL ELSE events END AS events
+          FROM matches WHERE code = ?`,
+          Number(body.version),
+          code,
+        )
+      : await sql.one('SELECT * FROM matches WHERE code = ?' + (path === '/game' ? '' : sql.lock), code)
+    const now = Date.now()
     check(match, 'Room not found.', 404)
     if (path === '/join') {
       check(!match.friend || match.friend === user, 'This invitation is private.', 403)
       check(!match.b, 'This room is full.', 409)
-      check(!active(user), 'Finish your current game first.', 409)
-      sql('UPDATE matches SET b = ?, deadline = ? WHERE code = ?').run(user, now + new Game().seconds * 1000, code)
-      schedule()
-      return { code }
+      check(!(await active(sql, user)), 'Finish your current game first.', 409)
+      const deadline = now + new Game().seconds * 1000
+      await sql.run('UPDATE matches SET b = ?, deadline = ? WHERE code = ?', user, deadline, code)
+      return { code, deadline }
     }
     if (path === '/cancel') {
       check(!match.b && (match.w === user || match.friend === user), 'Cannot cancel this room.', 403)
-      sql('DELETE FROM matches WHERE code = ?').run(code)
+      await sql.run('DELETE FROM matches WHERE code = ?', code)
       return { ok: true }
     }
     check(match.w === user || match.b === user, 'Only players can view this game.', 403)
-    match.events = JSON.parse(match.events)
+    if (match.events !== null) match.events = JSON.parse(match.events)
+    if (match.deadline !== null && match.deadline <= now) {
+      // Even if this worker missed a timer, never accept a move after zero.
+      if (path === '/game') return { overdue: true }
+      if (catchUp(match, now)) await save(sql, match)
+      return { expired: true, deadline: match.deadline }
+    }
     if (path === '/act') {
       check(match.b && !match.result, 'This game is not active.', 409)
       check(body.version === match.events.length, 'Game changed. Refresh and try again.', 409)
       const game = replay(match.events)
       advance(match, game, playerEvent(body, game, match.w === user ? 'w' : 'b'), now)
-      save(match)
-      schedule()
+      await save(sql, match)
     }
-    return { code, w: match.w, b: match.b, events: match.events, deadline: match.deadline,
-      now, result: match.result, friend: match.friend }
+    return {
+      code,
+      w: match.w,
+      b: match.b,
+      events: match.events,
+      deadline: match.deadline,
+      now,
+      result: match.result,
+      friend: match.friend,
+    }
   }
 
   async function api(req, res) {
@@ -286,44 +379,93 @@ export function createApi({ dbPath = process.env.BLITZ_DB || join(homedir(), '.b
       const url = new URL(req.url, 'http://localhost')
       const path = url.pathname.slice(4)
       const get = path === '/me' || path === '/game'
-      check(get || ['/register', '/login', '/logout', '/friend', '/remove', '/create', '/join', '/cancel', '/act'].includes(path),
-        'Route not found.', 404)
+      check(
+        get ||
+          [
+            '/register',
+            '/login',
+            '/logout',
+            '/friend',
+            '/remove',
+            '/create',
+            '/join',
+            '/cancel',
+            '/act',
+          ].includes(path),
+        'Route not found.',
+        404,
+      )
       check(req.method === (get ? 'GET' : 'POST'), 'Wrong method.', 405)
-      check(!req.headers['sec-fetch-site'] || ['same-origin', 'none'].includes(req.headers['sec-fetch-site']),
-        'Cross-origin request rejected.', 403)
-      const body = get ? { code: url.searchParams.get('code') } : await readBody(req)
+      check(
+        !req.headers['sec-fetch-site'] || ['same-origin', 'none'].includes(req.headers['sec-fetch-site']),
+        'Cross-origin request rejected.',
+        403,
+      )
+      const body = get
+        ? {
+            code: url.searchParams.get('code'),
+            version: url.searchParams.get('version'),
+            latest: url.searchParams.get('latest'),
+          }
+        : await readBody(req)
       const session = /(?:^|;\s*)blitz=([\w-]{43})(?:;|$)/.exec(req.headers.cookie)?.[1]
+      if (!session && !['/me', '/register', '/login', '/logout'].includes(path))
+        throw new ApiError(401, 'Sign in to play.')
       const key = digest(session || '')
-      const user = sql('SELECT user FROM sessions WHERE digest = ? AND expires > ?').get(key, Date.now())?.user || null
       let data
       if (path === '/register' || path === '/login') {
         data = await authenticate(req, res, path, body)
       } else if (path === '/logout') {
-        sql('DELETE FROM sessions WHERE digest = ?').run(key)
+        await db.write((sql) => sql.run('DELETE FROM sessions WHERE digest = ?', key))
         res.setHeader('Set-Cookie', cookie(req, ''))
         data = { ok: true }
       } else {
-        data = route(path, user, body)
+        if (settling) await settling
+        if (nextDeadline <= Date.now()) await settle()
+        const run = async (sql) => {
+          const row =
+            session &&
+            (await sql.one('SELECT "user" FROM sessions WHERE digest = ? AND expires > ?', key, Date.now()))
+          return route(sql, path, row?.user || null, body)
+        }
+        data = get ? await db.read(run) : await db.write(run, path !== '/act')
+        if (data.overdue) {
+          await settle()
+          data = await db.read(run)
+        }
+        arm(data.deadline)
+        check(!data.expired, 'Time expired. Refresh the board.', 409)
+        if (path === '/join') data = { code: data.code }
       }
       res.end(JSON.stringify(data))
     } catch (error) {
       const known = error instanceof ApiError
-      if (!known) console.error(error)
+      if (!known) console.error('Request failed', error.code || 'internal')
       res.statusCode = known ? error.status : 500
       res.end(JSON.stringify({ error: known ? error.message : 'Server error.' }))
     }
   }
-  api.close = () => {
+  api.close = async () => {
+    closed = true
     clearTimeout(timer)
-    db.close()
+    await settling?.catch(() => {})
+    await db.close()
   }
   return api
 }
 
 const dist = fileURLToPath(new URL('./dist/', import.meta.url))
-const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css',
-  '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff', '.png': 'image/png', '.webp': 'image/webp',
-  '.ico': 'image/x-icon' }
+const types = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.svg': 'image/svg+xml',
+  '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+}
 
 async function serve(req, res) {
   try {
@@ -331,18 +473,49 @@ async function serve(req, res) {
     const file = resolve(dist, '.' + (path === '/' ? '/index.html' : path))
     if (file.startsWith(dist) && ['GET', 'HEAD'].includes(req.method)) {
       const content = await readFile(file)
+      if (path.startsWith('/assets/')) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable')
+      else if (path === '/') res.setHeader('Cache-Control', 'no-cache')
       res.setHeader('Content-Type', types[extname(file)] || 'application/octet-stream')
       return res.end(content)
     }
-  } catch { /* Missing or malformed path. */ }
+  } catch {
+    /* Missing or malformed path. */
+  }
   res.writeHead(404).end('Not found')
 }
 
-export const isApiRequest = req => /^\/api(?:[/?]|$)/.test(req.url)
+export const isApiRequest = (req) => /^\/api(?:[/?]|$)/.test(req.url)
+
+export async function createApp(options) {
+  const api = await createApi(options)
+  const server = createServer((req, res) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.setHeader('Referrer-Policy', 'no-referrer')
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
+    )
+    // Render checks liveness frequently. Avoid waking an idle Neon compute.
+    if (req.url === '/healthz') return res.writeHead(200, { 'Cache-Control': 'no-store' }).end('ok')
+    return isApiRequest(req) ? api(req, res) : serve(req, res)
+  })
+  server.on('close', api.close)
+  return server
+}
 
 if (import.meta.main) {
-  const api = createApi()
-  const server = createServer((req, res) => isApiRequest(req) ? api(req, res) : serve(req, res))
-  server.on('close', api.close)
-  server.listen(Number(process.env.PORT || 3000), () => console.log('Blitzbreak listening on port', server.address().port))
+  const server = await createApp().catch((error) => {
+    // Never print a connection URL, authentication details or query parameters.
+    console.error(
+      'Database initialization failed. Check DATABASE_URL and schema permissions.',
+      error.code || '',
+    )
+    process.exit(1)
+  })
+  const shutdown = () => server.close()
+  process.once('SIGTERM', shutdown)
+  process.once('SIGINT', shutdown)
+  server.listen(Number(process.env.PORT || 3000), '0.0.0.0', () =>
+    console.log('Blitzbreak listening on port', server.address().port),
+  )
 }

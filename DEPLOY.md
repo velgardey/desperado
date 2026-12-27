@@ -1,0 +1,33 @@
+# Deploy Blitzbreak on Render and Neon
+
+Use one Render web service for the web client and API. Use a dedicated Neon PostgreSQL database for players, sessions, friends, rooms, match events and deadlines. The service creates its schema on startup. No Render disk or separate static site is required.
+
+## 1. Create the database
+
+1. Open the [Neon console](https://console.neon.tech/). Create a project. Choose **AWS US West (Oregon)** to match the default Render region. For another region, change the region in `render.yaml` before creating the service.
+2. Select the production branch and an empty database. Select **Connect**. Choose the database owner role and enable **Connection pooling**.
+3. Copy the full PostgreSQL URL, including its query parameters. A pooled Neon hostname typically includes `-pooler`. Treat the URL like a password. Keep it out of Git, client variables, logs and chat.
+
+## 2. Create the service
+
+1. Open the [Render dashboard](https://dashboard.render.com/). Select **New → Blueprint**. Authorize access to `velgardey/desperado` and select `main`. Use the root `render.yaml`.
+2. Enter the pooled connection string as **DATABASE_URL** when prompted. If you already have a Blueprint, set the secret on the web service under **Environment**. Render does not synchronize secret values marked `sync: false`.
+3. Review the free service plan and region, then apply. Render installs the locked packages, runs the unit and SQLite tests, builds the client and starts Node. A missing or unusable database URL stops startup.
+4. After the service is live, open the **HTTPS URL Render assigns**. Use this URL on both devices. The app builds invitations from the current origin.
+
+For manual setup, create a Node **Web Service** from the repository root. Copy the build command, start command, health check and environment variables from [render.yaml](render.yaml). Render provides `PORT` and reads the supported Node range from `package.json`. Keep one instance. Do not set `BLITZ_DB`, `TEST_DATABASE_URL`, or any `VITE_` database variable.
+
+## 3. Confirm the deployment
+
+- Visit `/healthz`. Expect HTTP 200 and `ok`. The server listens only after schema setup and recovery. Subsequent probes check the process without waking Neon.
+- Register two test accounts in separate browser profiles. Add a friend, accept a challenge and play through a capture. Select an upgrade. Reload and resume the match.
+- Finish the match. Redeploy the service. Sign in again, open History and confirm the replay is available. This checks persistence beyond a single Render instance.
+- Later pushes to `main` trigger a build and deployment. The server recovers absolute deadlines. Time continues during disconnections and deployments. A missed draft takes the first available power.
+
+## Operations
+
+- Free services can sleep. Allow time for the first request after inactivity. For scheduled games, use an always-on Render instance and check the Neon plan's suspend settings. Check current quotas, transfer limits and backup retention with each provider.
+- If startup fails, check the selected Neon branch, database, role permissions, password encoding and network restrictions. The role must be able to create tables and indexes. Remote connections use verified TLS. Do not disable certificate checks.
+- To rotate credentials, update the Render secret with a new Neon connection string and redeploy. Restrict who can push to `main`. Take a backup or Neon branch before future destructive schema changes. This release creates tables and indexes without dropping existing data.
+- SQLite data on a development machine stays there. Changing the connection string does not import it. Local pass-and-play history stays in the browser.
+- Keep development, test and production databases separate. Never run browser fixtures or database tests against production. Do not use the Vite dev server for public hosting.

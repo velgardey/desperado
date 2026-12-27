@@ -1,10 +1,18 @@
 import { chromium } from 'playwright'
 import { existsSync } from 'node:fs'
-import { preview } from 'vite'
+import { once } from 'node:events'
+import { randomUUID } from 'node:crypto'
+import { createApp } from './server.js'
 import assert from 'node:assert/strict'
 
-process.env.BLITZ_DB = ':memory:'
-const server = await preview({ preview: { host: '127.0.0.1', port: 4174 } })
+const databaseUrl = process.env.TEST_DATABASE_URL
+if (databaseUrl) assert.notEqual(databaseUrl, process.env.DATABASE_URL)
+const suffix = randomUUID().slice(0, 6)
+const server = await createApp(databaseUrl ? { databaseUrl } : { dbPath: ':memory:' })
+server.listen(0, '127.0.0.1')
+await once(server, 'listening')
+const base = 'http://127.0.0.1:' + server.address().port
+assert.equal((await fetch(base + '/healthz')).status, 200)
 const browser = await chromium.launch({
   executablePath: existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined,
 })
@@ -24,7 +32,7 @@ async function player(name) {
     await page.getByText('Your turn', { exact: true }).waitFor()
     for (const square of [from, to]) await tap('[data-square="' + square + '"]')
   }
-  await page.goto(server.resolvedUrls.local[0])
+  await page.goto(base)
   async function login(register) {
     await tap('#account')
     if (register) await tap('#panel .switch')
@@ -38,10 +46,10 @@ async function player(name) {
   return { page, el, tap, action, move, login }
 }
 try {
-  const [a, b] = await Promise.all([player('Nova'), player('Celeste')])
+  const [a, b] = await Promise.all([player('Nova' + suffix), player('Celeste' + suffix)])
   await a.action('friends')
   await a.action('add')
-  await a.el('[name="name"]').fill('Celeste')
+  await a.el('[name="name"]').fill('Celeste' + suffix)
   await a.tap('form .cta')
   await b.action('friends')
   await b.action('friend')
@@ -138,5 +146,5 @@ try {
   throw error
 } finally {
   await browser.close()
-  await server.close()
+  await new Promise((resolve) => server.close(resolve))
 }

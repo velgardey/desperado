@@ -1,7 +1,7 @@
 import { createApi, isApiRequest } from './server.js'
 
-function attachApi(server) {
-  const api = createApi()
+async function attachApi(server) {
+  const api = await createApi(process.env.BLITZ_DB === ':memory:' ? { dbPath: ':memory:' } : {})
   server.httpServer?.once('close', api.close)
   server.middlewares.use((req, res, next) => {
     if (isApiRequest(req)) return api(req, res)
@@ -10,9 +10,11 @@ function attachApi(server) {
 }
 
 export default {
-  plugins: [{
-    name: 'blitzbreak-api',
-    configureServer: attachApi,
-    configurePreviewServer: attachApi,
-  }],
+  plugins: [
+    {
+      name: 'blitzbreak-api',
+      configureServer: attachApi,
+      configurePreviewServer: attachApi,
+    },
+  ],
 }

@@ -13,10 +13,14 @@
   "dependencies": {
     "@fontsource/chakra-petch": "^6.0.1",
     "@fontsource/press-start-2p": "^6.0.0",
-    "chess.js": "^1.4.0"
+    "chess.js": "^1.4.0",
+    "pg": "^8.23.1"
   },
   "devDependencies": {
     "playwright": "^1.66.1",
     "vite": "^8.4.6"
+  },
+  "engines": {
+    "node": ">=24.11.0 <25"
   }
 }

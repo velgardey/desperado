@@ -34,7 +34,7 @@ async function api(route, body) {
   let res
   try {
     res = await fetch('/api/' + route, {
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(20000),
       ...(body && {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Blitz': '1' },
@@ -248,7 +248,9 @@ function enter() {
 }
 async function refresh() {
   const revision = epoch
-  const data = await api('me')
+  const cached = me.history
+  const data = await api(cached.length ? 'me?latest=' + me.user + ':' + cached[0].code : 'me')
+  if (data.history === null) data.history = cached
   if (revision !== epoch) return
   const changed = JSON.stringify(me) !== JSON.stringify(data)
   me = data
@@ -320,7 +322,9 @@ async function poll() {
   const revision = epoch
   try {
     if (room && !room.result) {
-      const data = await api('game?code=' + room.code)
+      const events = room.events
+      const data = await api('game?code=' + room.code + '&version=' + events.length)
+      if (data.events === null) data.events = events
       if (revision === epoch && !sending) receive(data)
     } else if (!lobby.hidden && me.user) await refresh()
     document.body.classList.remove('offline')

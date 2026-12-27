@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: blitzbreak
+    runtime: node
+    plan: free
+    region: oregon
+    branch: main
+    autoDeployTrigger: commit
+    buildCommand: npm ci --include=dev && npm test && npm run build
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: BLITZ_REQUIRE_POSTGRES
+        value: "true"
+      - key: DATABASE_URL
+        sync: false

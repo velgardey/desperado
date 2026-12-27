@@ -1,5 +1,7 @@
 # Blitzbreak
 
+[Deploy on Render with Neon](DEPLOY.md) · [Render Blueprint](render.yaml)
+
 Mobile-first chess for two players. Play on one device or challenge a friend online.
 Checkmate wins. Castling, promotion, en passant, stalemate and automatic draw rules apply.
 
@@ -68,17 +70,23 @@ npm run smoke
 npm run online
 ```
 
-## Host the game
+## Database and production server
 
-Run one Node process on a persistent host. Use a private database path outside the checkout.
-The server serves the web client and the API on the same port. Static hosting alone cannot run online play.
+The [deployment guide](DEPLOY.md) covers Render, Neon, secret setup and verification.
+Use Node.js 24.11 or later in the 24.x line. Serve both the built client and API with the same process.
 
 ```sh
-npm ci
+npm ci --include=dev
 npm run build
-PORT=3000 npm start
+npm start
 ```
 
-Use the host's network address on a trusted LAN. For internet play, use HTTPS, a reverse proxy that sets X-Forwarded-Proto to https, and access controls appropriate for your group. The login limit is 30 attempts per minute per direct peer. A reverse proxy shares this limit across its users. Use one server process per database so clocks have one owner. Do not run dev and production against the same database at once.
+The server binds to `0.0.0.0` on `PORT` (default 3000). Put it behind HTTPS for internet access.
+Use `DATABASE_URL` for PostgreSQL. For local testing copy `.env.example` to `.env`, set a development URL, then use `node --env-file=.env server.js`. Render injects environment variables directly.
+The application uses a pool of up to five PostgreSQL connections. It uses database transactions and row locks to handle concurrent moves and recover deadlines after a restart.
 
-SQLite defaults to `~/.blitzbreak/arena.sqlite`. Set `BLITZ_DB` to an absolute path on a persistent volume to override it. For tests use `:memory:`. Keep database backups private. Accounts use salted scrypt hashes and 30-day session cookies. This version has no password recovery or email verification. The database keeps match event logs for replay. The server validates turns, choices and timers. Clients poll the server and can resume from the recorded events.
+Without a URL, local development uses SQLite at `~/.blitzbreak/arena.sqlite`. Set `BLITZ_DB` to another absolute path outside the checkout if needed. When `RENDER=true` or `BLITZ_REQUIRE_POSTGRES=true`, the standalone server requires PostgreSQL. Account passwords use salted scrypt hashes. Sessions use 30-day HTTP-only cookies. There is no email verification or password recovery.
+
+### PostgreSQL verification
+
+Set `TEST_DATABASE_URL` in the shell to a **disposable** PostgreSQL database. Keep it separate from `DATABASE_URL`. Tests create accounts and matches and exercise deadline recovery. Run `npm test` and `npm run build && npm run online`. Without this test URL, the PostgreSQL integration test is skipped and the two-player browser test runs against in-memory SQLite. Tests never use the production URL as a fallback.
