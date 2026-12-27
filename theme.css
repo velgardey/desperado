@@ -749,3 +749,59 @@ dialog.draft .view-board {
     opacity: 0.5;
   }
 }
+
+/* Keep picks and account actions within reach on short phones. */
+@media (max-width: 680px) and (max-height: 735px) {
+  .guild {
+    margin: 16px auto;
+    padding: 18px 10px;
+  }
+  .guild .relic {
+    width: 80px;
+  }
+  .guild h3 {
+    margin-top: 14px;
+  }
+  .guild .actions {
+    margin-top: 8px;
+  }
+  #match.draft {
+    padding: 8px;
+    max-height: 96svh;
+  }
+  .draft h2 {
+    font-size: 14px;
+  }
+  .draft button.close {
+    top: 7px;
+    right: 8px;
+  }
+  .draft p {
+    font-size: 13px;
+    margin: 4px 0 8px;
+  }
+  .choices {
+    gap: 8px;
+  }
+  .offer {
+    min-height: 104px;
+  }
+  .vignette {
+    width: 26%;
+  }
+  .details {
+    font-size: 13px;
+    line-height: 1.2;
+    padding: 7px 6px 7px 2px;
+    gap: 2px;
+  }
+  .details strong {
+    font-size: 16px;
+  }
+  .details small {
+    font-size: 12px;
+  }
+  dialog.draft .view-board {
+    margin-top: 10px;
+  }
+}
