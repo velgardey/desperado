@@ -1,0 +1,100 @@
+import { chromium } from 'playwright'
+import { existsSync } from 'node:fs'
+import { preview } from 'vite'
+import assert from 'node:assert/strict'
+
+process.env.BLITZ_DB = ':memory:'
+const server = await preview({ preview: { host: '127.0.0.1', port: 4174 } })
+const browser = await chromium.launch({
+  executablePath: existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined,
+})
+const errors = []
+async function player(name) {
+  const page = await browser.newPage({
+    viewport: { width: 375, height: 812 },
+    hasTouch: true,
+    isMobile: true,
+  })
+  page.setDefaultTimeout(9500)
+  page.on('pageerror', (err) => errors.push(err))
+  const el = (s) => page.locator(s)
+  const tap = (s) => el(s).tap()
+  const action = (id) => tap('[data-action="' + id + '"]')
+  const move = async (from, to) => {
+    await page.getByText('Your turn', { exact: true }).waitFor()
+    for (const square of [from, to]) await tap('[data-square="' + square + '"]')
+  }
+  await page.goto(server.resolvedUrls.local[0])
+  async function login(register) {
+    await tap('#account')
+    if (register) await tap('#panel .switch')
+    await el('[name="name"]').fill(name)
+    await el('[name="password"]').fill('demo-test-only')
+    await tap('form .cta')
+    await el('#panel').waitFor({ state: 'hidden' })
+    assert.equal(await el('#account').textContent(), name)
+  }
+  await login(true)
+  return { page, el, tap, action, move, login }
+}
+try {
+  const [a, b] = await Promise.all([player('Nova'), player('Celeste')])
+  await a.action('friends')
+  await a.action('add')
+  await a.el('[name="name"]').fill('Celeste')
+  await a.tap('form .cta')
+  await b.action('friends')
+  await b.action('friend')
+  await a.action('challenge')
+  await b.action('accept')
+  await a.move('e2', 'e4')
+  await b.move('d7', 'd5')
+  await a.move('e4', 'd5')
+  await b.tap('[data-filter="fields"]')
+  await b.tap('[data-id="zone"]')
+  await b.move('d8', 'd5')
+  await a.tap('[data-id="ghost"]')
+  await a.move('g1', 'f3')
+  await a.page.reload()
+  await a.action('resume')
+  await b.move('e7', 'e6')
+  await a.move('f3', 'f4')
+  await b.page.getByText('Your turn', { exact: true }).waitFor()
+  assert.equal(await b.el('[data-square="f4"]').getAttribute('aria-label'), 'f4 White knight')
+  await b.tap('[aria-label="Match menu"]')
+  await b.tap('#match button.small:not(.close)')
+  await b.tap('#match .primary')
+  await a.page.getByText('White wins by resignation').waitFor()
+  await a.tap('#match .primary')
+  await a.tap('#account')
+  await a.action('logout')
+  await a.page.getByText('Sign in', { exact: true }).waitFor()
+  await a.login(false)
+  await a.tap('#tabs [data-action="history"]')
+  await a.action('replay')
+  await a.tap('[aria-label="Previous move"]')
+  await a.tap('[aria-label="Next move"]')
+  assert.match(await a.el('.status').textContent(), /Black resigned/)
+  await a.tap('#home')
+  await a.tap('#tabs [data-action="powers"]')
+  assert.equal(await a.el('.power').count(), 15)
+  for (const btn of await a.el('.power').all()) {
+    await btn.tap()
+    assert.equal(await a.el('#panel .cast').count(), 1)
+    await a.tap('#panel button.close')
+  }
+  assert.deepEqual(errors, [])
+  console.log(
+    'Two accounts, friends, invite, online draft, reconnect, power move, resignation, login, replay and 15 effects passed.',
+  )
+} catch (error) {
+  for (const context of browser.contexts())
+    for (const page of context.pages()) {
+      console.error((await page.locator('body').innerText()).slice(-450))
+    }
+  console.error(errors)
+  throw error
+} finally {
+  await browser.close()
+  await server.close()
+}

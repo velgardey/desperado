@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { preview } from 'vite'
 
+process.env.BLITZ_DB = ':memory:'
 const server = await preview({preview:{host:'127.0.0.1',port:4173}})
 let browser
 try {
@@ -14,6 +15,7 @@ try {
   page.setDefaultTimeout(3000)
   await page.clock.install()
   await page.goto(server.resolvedUrls.local[0])
+  await page.locator('.mode.local').tap()
   await page.waitForSelector('.cell')
   await page.evaluate(()=>document.fonts.ready)
   const $ = s=>page.locator(s)
@@ -50,6 +52,7 @@ try {
   assert.equal(await cell('a7').getAttribute('aria-label'),'a7 empty')
   assert.match(await $('.status').innerText(),/White/)
   await page.reload()
+  await page.locator('.mode.local').tap()
   await cell('f2').dragTo(cell('f3'))
   assert.equal(await cell('f3').getAttribute('aria-label'),'f3 White pawn')
   await moves('e7','e5','g2','g4','d8','h4')

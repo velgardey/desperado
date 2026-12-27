@@ -60,7 +60,7 @@ main {
 }
 main::before {
   content:''; z-index:-1; position:absolute; inset:0;
-  background:linear-gradient(#170b3010,#140b2922 55%,#130c3366),url(/kingdom.png) center/100% 100% no-repeat;
+  background:linear-gradient(#170b3010,#140b2922 55%,#130c3366),url(/kingdom.webp) center/100% 100% no-repeat;
   image-rendering:pixelated;
 }
 section {width:var(--size); display:flex;flex-direction:column;gap:var(--gap)}

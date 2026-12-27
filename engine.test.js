@@ -504,3 +504,16 @@ test('only a bishop owner can avert the draw, and a lone minor still draws', () 
   }
   assert.equal(new Game('8/8/8/8/8/1b6/B1k5/K7 b - - 0 1').result, draw)
 })
+
+test('draft preview counts new escapes and never mutates the position', () => {
+  const game = new Game('8/8/8/8/8/1k6/1N6/K1B4r b - - 0 1')
+  play(game, 'h1c1')
+  const fen = game.chess.fen()
+  const picks = game.draftOptions()
+  assert.equal(picks.length, 15)
+  assert.deepEqual(picks.find(p=>p.id==='ghost'), {id:'ghost',added:1,needsEscape:true})
+  assert.equal(picks.find(p=>p.id==='moon').added, 0)
+  assert.equal(game.chess.fen(), fen)
+  assert.deepEqual(game.levels.w, {})
+  assert.ok(game.pending)
+})

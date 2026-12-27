@@ -3,21 +3,25 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#110d25">
+  <meta name="theme-color" content="#100e23">
   <title>Blitzbreak • Power-up Chess</title>
   <link rel="icon" href="/crown.svg">
 </head>
 <body>
   <header>
-    <h1><img src="/crown.svg" alt="">BLITZ<span>BREAK</span></h1>
-    <nav>
-      <button id="help" aria-label="How to play"><span>How to play</span></button>
+    <h1><button id="brand" aria-label="Blitzbreak home"><img src="/crown.svg" alt="">BLITZ<span>BREAK</span></button></h1>
+    <nav id="tabs" aria-label="Dashboard"></nav>
+    <nav id="tools">
+      <button id="help" aria-label="How to play"></button>
       <button id="sound" title="Mute sound"></button>
+      <button id="account"></button>
       <button id="flip" title="Flip board" aria-label="Flip board"></button>
+      <button id="home" title="Dashboard" aria-label="Dashboard"></button>
     </nav>
   </header>
-  <main>
-    <section aria-label="Local two-player chess">
+  <div id="lobby"></div>
+  <main hidden>
+    <section aria-label="Chess match">
       <div class="frame">
         <div id="board" aria-label="Chessboard"></div>
         <i></i><i></i><i></i><i></i>
@@ -25,7 +29,8 @@
       <div id="controls"></div>
     </section>
   </main>
-  <dialog aria-labelledby="title"></dialog>
+  <dialog id="match" aria-labelledby="title"></dialog>
+  <dialog id="panel" aria-labelledby="heading"></dialog>
   <div id="notice" role="status"></div>
   <script type="module" src="/main.js"></script>
 </body>

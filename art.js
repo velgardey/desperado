@@ -188,3 +188,17 @@ const paths = {
   zone:'M1 1h8v8H1zM11 1h8v8h-8zM1 11h8v8H1zM11 11h8v8h-8z',
 }
 export const icon = id => `<svg aria-hidden="true" class="icon ${id}" viewBox="0 0 20 20"><path fill="currentColor" fill-rule="evenodd" d="${paths[id]}"/></svg>`
+
+const glyphs = {
+  playroom:'M2 5h2V3h12v2h2v3h1v9h-4v-2h-2v-2H7v2H5v2H1V8h1zM5 6v2H3v2h2v2h2v-2h2V8H7V6zM12 9v2h2V9zM15 6v2h2V6z',
+  friends:'M5 2h5v2h1v4h-1v2H5V8H4V4h1zM3 11h9v2h2v5H1v-5h2zM13 4h3v1h1v4h-1v1h-3zM14 11h3v1h2v5h-3v-4h-2z',
+  history:'M7 1h7v1h2v2h2v2h1v8h-1v2h-2v2h-2v1H6v-1H4v-2H2v-3h2v2h2v1h2v1h5v-1h2v-2h2V7h-1V5h-2V4h-2V3H8v1H6v2H4v1h3v2H0V2h2v3h1V4h1V2h3zM9 5h2v5h3v2H9z',
+  user:'M7 1h6v2h1v5h-1v2H7V8H6V3h1zM5 12h10v1h2v2h1v4H2v-4h1v-2h2z',
+  plus:'M8 2h4v6h6v4h-6v6H8v-6H2V8h6z',
+  join:'M10 1h9v18h-9v-2h6V3h-6zM0 9h8V5h2v2h2v2h2v2h-2v2h-2v2H8v-4H0z',
+  right:'M6 2h3v2h2v2h2v2h2v4h-2v2h-2v2H9v2H6v-4h2v-2h2V8H8V6H6z',
+  trophy:'M4 1h12v2h4v6h-2v2h-4v2h-2v3h4v3H4v-3h4v-3H6v-2H2V9H0V3h4zM2 5v3h2V5zM16 5v3h2V5z',
+  home:'M9 1h2v2h2v2h2v2h2v2h2v2h-3v8h-5v-6H9v6H4v-8H1V9h2V7h2V5h2V3h2z',
+  swords:'M1 1h4v2h2v2h2v2h2V5h2V3h2V1h4v4h-2v2h-2v2h-2v2h2v1h2v2h-1v1h2v1h1v3h-3v-2h-2v-1h-1v2h-2v-3h1v-2h-2v-1H9v1H7v2h2v3H7v-2H5v1H4v2H1v-3h1v-1h2v-1H3v-2h2v-1h2V9H5V7H3V5H1z',
+}
+Object.assign(paths,glyphs)

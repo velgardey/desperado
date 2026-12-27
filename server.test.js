@@ -200,3 +200,24 @@ test('clocks run without clients, auto-pick Moonwalk and catch up across restart
   assert.equal((await b.me()).history[0].result, stored().result)
   db.close()
 })
+
+test('online draft timer skips a max-level upgrade', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() })
+  const { a, b, play } = await arena(t)
+  const code = await play()
+  await a.move(code, 0, 'e2', 'e4')
+  await b.move(code, 1, 'd7', 'd5')
+  await a.move(code, 2, 'e4', 'd5')
+  for (const [version, from, to, pawn, target] of [
+    [3, 'c7', 'c6', 'd5', 'c6'],
+    [6, 'a7', 'a6', 'c6', 'b7'],
+    [9, 'a6', 'a5', 'b7', 'a8'],
+  ]) {
+    await b.request('/act', { code, type: 'pick', id: 'moon', version })
+    await b.move(code, version + 1, from, to)
+    await a.move(code, version + 2, pawn, target)
+  }
+  await b.request('/act', { code, type: 'pick', id: 'moon', version: 12 }, 409)
+  t.mock.timers.tick(45000)
+  assert.deepEqual((await a.game(code)).events.at(-1), { type: 'pick', id: 'ghost' })
+})

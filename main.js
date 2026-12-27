@@ -1,294 +1,432 @@
 import './style.css'
-import { Game, perks } from './engine.js'
-import { sprites, icon } from './art.js'
+import './lobby.css'
+import { icon, sprites } from './art.js'
+import { library } from './library.js'
+import { startLocal, updateRoom, leaveMatch, notice, showReplay, guide } from './match.js'
 
-const $ = selector => document.querySelector(selector)
-const board = $('#board')
-const dialog = $('dialog')
-const names = { w:'White', b:'Black' }
-const pieces = { p:'pawn', n:'knight', b:'bishop', r:'rook', q:'queen', k:'king' }
-const squares = Array.from({length:64}, (_,i) => 'abcdefgh'[i%8] + (8 - Math.floor(i/8)))
-let game = new Game()
-let flipped = false
-let started = false
-let selected, last, target
-let deadline = 0
-let remaining = 30000
-let sound = true
-let audio
-let log = []
-let noticeTimeout
+const $ = (s) => document.querySelector(s)
+const lobby = $('#lobby')
+const panel = $('#panel')
+const tabs = {
+  play: ['playroom', 'Play'],
+  friends: ['friends', 'Friends'],
+  history: ['history', 'History'],
+  powers: ['bolt', 'Power-ups'],
+}
+let me = { user: null, history: [], invites: [], incoming: [], friends: [], outgoing: [] }
+let view = 'play',
+  room = null,
+  epoch = 0,
+  syncing = false,
+  sending = false
+let localGames = []
+try {
+  localGames = JSON.parse(localStorage.getItem('blitz-games') || '[]')
+} catch {}
+const inviteCode = new URL(location.href).searchParams.get('join')
+const escape = (text) => String(text).replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';')
+const button = (action, label, cls = '', value = '') =>
+  `<button class="${cls}" data-action="${action}" data-value="${escape(value)}">${label}</button>`
+const primary = (action, label, value) => button(action, label, 'cta', value)
+const small = (action, label, value) => button(action, label, 'small', value)
 
-function beep(freq = 500, duration = .09) {
-  if (!sound || !window.AudioContext) return
-  audio ??= new AudioContext()
-  if (audio.state === 'suspended') audio.resume()
-  const osc = audio.createOscillator()
-  const gain = audio.createGain()
-  osc.type = 'square'
-  osc.frequency.value = freq
-  gain.gain.value = .045
-  gain.gain.exponentialRampToValueAtTime(.001, audio.currentTime + duration)
-  osc.connect(gain).connect(audio.destination)
-  osc.start()
-  osc.stop(audio.currentTime + duration)
+async function api(route, body) {
+  let res
+  try {
+    res = await fetch('/api/' + route, {
+      signal: AbortSignal.timeout(10000),
+      ...(body && {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Blitz': '1' },
+        body: JSON.stringify(body),
+      }),
+    })
+  } catch {
+    throw new Error('Connection lost. Check your network.')
+  }
+  if (!res.headers.get('Content-Type')?.includes('application/json')) throw new Error('Server unavailable.')
+  const data = await res.json()
+  if (!res.ok) throw Object.assign(new Error(data.error), { status: res.status })
+  return data
 }
-function notice(message) {
-  clearTimeout(noticeTimeout)
-  $('#notice').textContent = message
-  $('#notice').style.display = 'block'
-  noticeTimeout = setTimeout(() => $('#notice').style.display = '',1800)
+function error(err) {
+  const output = panel.querySelector('[role=alert]')
+  if (panel.open && output) output.textContent = err.message
+  else notice(err.message)
 }
-
-for (const side of ['b','w']) {
-  const panel = document.createElement('div')
-  panel.className = 'player'
-  panel.id = side
-  panel.innerHTML = `<img class="avatar" alt="" src="${sprites[side]}">
-    <div><div class="name">${names[side]}</div><button class="build"></button></div>
-    <div class="badges"></div>
-    <div class="timer">${icon('clock')}<span>00:30</span></div>`
-  panel.querySelector('button').onclick = () => guide(side)
-  $('section').append(panel)
+function modal(title, html) {
+  panel.innerHTML = `<div class="line"><h2 id="heading">${title}</h2>${button('close', icon('close'), 'small close')}</div>${html}<div role="alert"></div>`
+  panel.querySelector('.close').ariaLabel = 'Close'
+  panel.showModal()
+  panel.scrollTop = 0
 }
-function paintClock(side, seconds) {
-  const timer = $('#'+side+' .timer')
-  timer.querySelector('span').textContent = seconds === 60 ? '01:00' : '00:'+String(seconds).padStart(2,'0')
-  timer.classList.toggle('urgent', seconds <= 5)
-}
-function players() {
-  for (const side of ['b','w']) {
-    const panel = $('#'+side)
-    panel.style.order = (side === 'w') !== flipped ? 2 : -1
-    panel.classList.toggle('active',side === game.turn && !game.result)
-    const levels = game.levels[side]
-    const n = Object.values(levels).reduce((a,b)=>a+b,0)
-    panel.querySelector('.build').innerHTML = icon('bolt')+n+' Power-up'+(n===1?'':'s')
-    panel.querySelector('.badges').innerHTML = perks.filter(p=>levels[p.id])
-      .map(p=>`<span title="${p.name}">${icon(p.id)}×${levels[p.id]}</span>`).join('')
-    paintClock(side,side === game.turn ? Math.ceil(remaining/1000) : game.secondsFor(side))
+function form(title, fields, label, submit, footer = '') {
+  modal(title, `<form>${fields}<button class="cta">${label}</button></form>${footer}`)
+  panel.querySelector('form').onsubmit = async (e) => {
+    e.preventDefault()
+    const submitter = e.target.querySelector('button')
+    submitter.disabled = true
+    try {
+      await submit(Object.fromEntries(new FormData(e.target)))
+    } catch (err) {
+      error(err)
+    } finally {
+      submitter.disabled = false
+    }
   }
 }
-function drawBoard() {
-  const moves = selected ? game.moves(selected) : []
-  const check = game.chess.isCheck()
-  const focused = document.activeElement.dataset.square
-  board.innerHTML = (flipped ? [...squares].reverse() : squares).map((s,i)=>{
-    const piece = game.chess.get(s)
-    const classes = ['cell']
-    if ((Math.floor(i/8)+i)%2) classes.push('dark')
-    if (last?.from === s || last?.to === s) classes.push('last')
-    if (s === selected) classes.push('selected')
-    if (moves.some(m=>m.to===s)) classes.push('legal')
-    if (piece?.type==='k' && piece.color===game.turn && check) classes.push('check')
-    if (game.levels[game.turn].zone && /^[de][45]$/.test(s)) classes.push('zone')
-    const label = piece ? names[piece.color]+' '+pieces[piece.type] : 'empty'
-    return `<button data-square="${s}" class="${classes.join(' ')}" aria-label="${s} ${label}" aria-pressed="${s===selected}" ${game.result?'disabled':''}>
-      ${piece?`<img alt="" draggable="false" src="${sprites[piece.color+piece.type]}">`:''}
-      ${i%8===0?`<small class="rank">${s[1]}</small>`:''}
-      ${i>=56?`<small class="file">${s[0]}</small>`:''}
-    </button>`
-  }).join('')
-  if (focused) board.querySelector('[data-square="'+focused+'"]')?.focus({preventScroll:true})
+const nameInput =
+  '<label>Username<input name="name" required minlength="3" maxlength="20" pattern="[a-zA-Z0-9_]{3,20}" placeholder="Player name" autocomplete="username" autocapitalize="none"></label>'
+function auth(after = () => navigate(view), register = false) {
+  const label = register ? 'Create account' : 'Sign in'
+  form(
+    label,
+    nameInput +
+      `<label>Password<input name="password" type="password" required minlength="8" maxlength="128" placeholder="8 or more characters" autocomplete="${register ? 'new' : 'current'}-password"></label>
+    ${register ? '<p>Use 3–20 letters, digits or underscores for your name.</p>' : ''}`,
+    label,
+    async (values) => {
+      await api(register ? 'register' : 'login', values)
+      await refresh()
+      panel.close()
+      await after()
+    },
+    `<button class="switch">${register ? 'Already registered? Sign in' : 'New player? Create account'}</button>`,
+  )
+  panel.querySelector('.switch').onclick = () => auth(after, !register)
 }
-
-function action(label, fn) {
-  $('#controls').innerHTML = `<button class="primary">${icon('play')}${label}</button>`
-  $('#controls button').onclick = fn
+function account() {
+  if (!me.user) return auth()
+  modal(
+    me.user,
+    `<p>${me.friends.length} friends · ${me.history.length} recent online games</p>${small('logout', 'Sign out')}`,
+  )
 }
-function render() {
-  drawBoard()
-  players()
-  if (!started) return action('Start match', start)
-  if (game.result) return action('New match', start)
-  if (game.pending) return action('Pick power-up', draft)
-  const warning = target ? 'Blast at '+target.toUpperCase() : 'Timeout loses'
-  $('#controls').innerHTML = `<div class="status"><strong>${names[game.turn]} ${game.chess.isCheck()?'in check':'to move'}</strong><span>${warning}</span></div>
-    <button class="small" aria-label="Pause match">${icon('pause')}</button>`
-  $('#controls button').onclick = pauseMenu
+function profile() {
+  $('#account').ariaLabel = me.user || 'Sign in'
+  $('#account').innerHTML = me.user
+    ? `<img src="${sprites.w}" alt=""><span>${me.user}</span>`
+    : icon('user') + 'Sign in'
+  $('#tabs').innerHTML = Object.entries(tabs)
+    .map(([id, [glyph, name]]) =>
+      button(
+        id,
+        icon(glyph) + name + (id === 'friends' && requests() ? '<i></i>' : ''),
+        view === id ? 'current' : '',
+      ),
+    )
+    .join('')
 }
-function start() {
-  game = new Game()
-  log = []
-  started = true
-  last = null
-  beep(680)
-  nextTurn()
+const requests = () => me.invites.length + me.incoming.length
+const records = () => [...me.history, ...localGames].sort((a, b) => b.ended - a.ended)
+function games(all = false) {
+  const data = records().slice(0, all ? 60 : 3)
+  const wins = me.history.filter((g) => g.result.startsWith(g.w === me.user ? 'White' : 'Black')).length
+  return (
+    (all && me.user
+      ? `<div class="stats">${[
+          ['Online games', me.history.length],
+          ['Wins', wins],
+          ['Draws', me.history.filter((g) => g.result.startsWith('Draw')).length],
+        ]
+          .map(([label, num]) => `<div><b>${num}</b>${label}</div>`)
+          .join('')}</div>`
+      : '') +
+    `<div class="list">${
+      data.length
+        ? data
+            .map((g, i) => {
+              const winner = g.result.startsWith('White') ? 'w' : g.result.startsWith('Black') ? 'b' : ''
+              const label =
+                g.local || !winner ? g.result : winner && g[winner] === me.user ? 'Victory' : 'Defeat'
+              const date = new Date(g.ended).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+              return button(
+                'replay',
+                `<img class="avatar" src="${sprites[winner || 'w']}" alt=""><span>${escape(g.w)} vs ${escape(g.b)}<small>${date} · ${g.local ? 'Local' : 'Online'} · ${g.events.filter((e) => e.type === 'move').length} moves</small></span><b>${escape(label)}</b>${icon('right')}`,
+                'record',
+                i,
+              )
+            })
+            .join('')
+        : `<div class="empty">${icon('history')}<span>No matches yet</span><small>Play a match to see the result here.</small></div>`
+    }</div>`
+  )
 }
-function nextTurn() {
-  stopDrag()
-  dialog.close()
-  selected = null
-  remaining = game.seconds*1000
-  target = game.victim
-  deadline = game.pending || game.result ? 0 : Date.now()+remaining
-  render()
-  if (game.result) {
-    popup(game.result,'<button class="primary">Play again</button>')
-    dialog.querySelector('.primary').onclick = start
-  } else if (game.pending) draft()
+function alerts() {
+  return (
+    me.invites
+      .map(
+        ({ from, code }) =>
+          `<div class="row"><span>${from} invites you to play.</span>${small('accept', 'Join', code)}${small('decline', 'Decline', code)}</div>`,
+      )
+      .join('') +
+    (me.incoming.length && view === 'play'
+      ? button('friends', icon('friends') + 'Friend requests (' + me.incoming.length + ')', 'row')
+      : '')
+  )
 }
-function tick() {
-  if (!deadline) return false
-  const before = Math.ceil(remaining/1000)
-  remaining = Math.max(0,deadline-Date.now())
-  const seconds = Math.ceil(remaining/1000)
-  if (seconds !== before) {
-    paintClock(game.turn,seconds)
-    if (seconds && seconds<=5) beep(280)
+function dashboard() {
+  const actions = me.active
+    ? primary('resume', icon('play') + 'Resume room')
+    : primary('create', icon('plus') + 'Create room') +
+      button('join', icon('join') + 'Join room', 'secondary')
+  lobby.innerHTML =
+    alerts() +
+    `<article class="hero">
+    <div class="eyebrow">${icon('swords')} Online multiplayer</div>
+    <h2>Battle <span>Arena</span></h2>
+    <p>Challenge a friend. Stack powers. Take the crown.</p>
+    <div class="actions">${actions}</div>
+    <div class="sparks" aria-hidden="true">${Array.from({ length: 14 }, (_, i) => `<i style="left:${48 + i * 3.6}%;bottom:${(i * 23) % 75}%;animation-delay:-${i * 0.47}s"></i>`).join('')}</div>
+  </article>
+  <div class="modes">
+    <button class="mode local" data-action="local"><strong>Local play</strong><span>Two players. One device.</span><b>Play now ${icon('right')}</b></button>
+    <button class="mode magic" data-action="powers"><strong>Power-ups</strong><span>10 powers. 5 field effects.</span><b>Explore ${icon('right')}</b></button>
+  </div>
+  <div class="line recent"><h3>${icon('history')}Recent matches</h3>${button('history', 'View all ' + icon('right'))}</div>${games()}`
+}
+function page(title, body) {
+  lobby.innerHTML = `<div class="line heading"><h2>${title}</h2>${button('play', 'Back to play', 'small')}</div>${body}`
+}
+function friends() {
+  if (!me.user)
+    return page(
+      'Friends',
+      '<p>Sign in to add friends and invite them to a match.</p>' + primary('account', 'Sign in'),
+    )
+  const rows = (list, a, b) =>
+    list
+      .map(
+        (name) =>
+          `<div class="row"><img src="${sprites.b}" class="avatar" alt=""><span>${name}</span>${a ? small(...a, name) : ''}${small(...b, name)}</div>`,
+      )
+      .join('')
+  page(
+    'Friends',
+    alerts() +
+      primary('add', icon('plus') + 'Add friend') +
+      (me.incoming.length
+        ? '<h3>Requests</h3>' + rows(me.incoming, ['friend', 'Accept'], ['remove', 'Decline'])
+        : '') +
+      (me.outgoing.length ? '<h3>Sent requests</h3>' + rows(me.outgoing, null, ['remove', 'Cancel']) : '') +
+      '<h3>My friends</h3>' +
+      (rows(me.friends, ['challenge', 'Challenge'], ['remove', 'Remove']) ||
+        '<p>Add a friend by username.</p>'),
+  )
+}
+function draw() {
+  profile()
+  if (view === 'play') dashboard()
+  if (view === 'history') page('Match history', games(true))
+  if (view === 'friends') friends()
+  if (view === 'powers') {
+    page(
+      'Power-ups',
+      '<p>Lose a piece. Pick one upgrade. Tap a card for combos and effects.</p><div id="library"></div>',
+    )
+    library($('#library'), modal)
   }
-  if (remaining) return false
-  deadline = 0
-  const victim = game.expire()
-  last = null
-  log.push(victim ? '×'+victim : 'Timeout')
-  nextTurn()
-  beep(85,.5)
-  if (victim) {
-    const cell = board.querySelector('[data-square="'+victim+'"]')
-    cell.insertAdjacentHTML('beforeend','<i class="boom"></i>')
-    setTimeout(()=>cell.querySelector('.boom')?.remove(),680)
-    notice(victim.toUpperCase()+' exploded')
+}
+function navigate(next = 'play') {
+  ++epoch
+  room = null
+  leaveMatch()
+  panel.close()
+  view = next
+  document.body.classList.remove('playing')
+  $('main').hidden = true
+  lobby.hidden = false
+  draw()
+  window.scrollTo(0, 0)
+}
+function enter() {
+  panel.close()
+  $('main').hidden = false
+  lobby.hidden = true
+  document.body.classList.add('playing')
+  window.scrollTo(0, 0)
+}
+async function refresh() {
+  const revision = epoch
+  const data = await api('me')
+  if (revision !== epoch) return
+  const changed = JSON.stringify(me) !== JSON.stringify(data)
+  me = data
+  if (changed && !room && !lobby.hidden) draw()
+}
+async function home() {
+  navigate()
+  await refresh()
+}
+function saveLocal(g) {
+  localGames = [g, ...localGames].slice(0, 30)
+  try {
+    localStorage.setItem('blitz-games', JSON.stringify(localGames))
+  } catch {}
+}
+function join(code = '') {
+  form(
+    'Join room',
+    `<label>Room code<input name="code" required maxlength="12" placeholder="Enter 12 characters" autocapitalize="characters" value="${escape(code)}"></label>`,
+    'Join room',
+    ({ code }) => connect('join', { code }),
+  )
+}
+async function connect(route, body) {
+  const { code } = await api(route, body)
+  await load(code)
+}
+async function load(code) {
+  const revision = ++epoch
+  const data = await api('game?code=' + encodeURIComponent(code))
+  if (revision !== epoch) return
+  panel.close()
+  me.active = code
+  receive(data)
+  schedule(650)
+}
+function receive(data) {
+  if (room && (room.code !== data.code || room.events.length > data.events.length)) return
+  const changed = !room || room.events.length !== data.events.length || room.b !== data.b
+  room = data
+  if (!changed) return
+  if (!data.b) {
+    profile()
+    lobby.innerHTML = `<article class="waiting">${icon('swords')}<h2>Room ready</h2><p>${data.friend ? 'Waiting for ' + data.friend : 'Share this code with a friend.'}</p>
+    <output>${data.code}</output><div class="actions">${primary('copy', 'Copy code')}${small('link', 'Copy link')}</div>
+    <p>White moves first. Clock starts when Black joins.</p>${button('cancel', 'Cancel room', 'switch')}</article>`
+  } else {
+    if (!lobby.hidden) enter()
+    updateRoom(data, me.user, act, home)
   }
-  return true
 }
-setInterval(tick,100)
-document.addEventListener('visibilitychange',tick)
-
-function commit(to,promotion) {
-  if (tick()) return
-  const move = game.move(selected,to,promotion)
-  if (!move) return
-  last = move
-  log.push(move.san)
-  beep(move.captured ? 160 : 420)
-  nextTurn()
-}
-function select(s) {
-  if (tick() || game.result) return
-  if (game.pending) return draft()
-  if (!started) {
-    if (game.chess.get(s)?.color !== 'w') return
-    start()
-  }
-  const move = selected && game.moves(selected).find(m=>m.to===s)
-  if (move?.promotion) {
-    popup('Promote pawn', '<div class="line">'+['q','r','b','n'].map(type=>
-      `<button class="choice" data-type="${type}" aria-label="${pieces[type]}"><img alt="" src="${sprites[game.turn+type]}"></button>`
-    ).join('')+'</div>',true)
-    dialog.querySelectorAll('.choice').forEach(btn=>btn.onclick=()=>commit(s,btn.dataset.type))
-  } else if (move) commit(s)
-  else {
-    selected = s !== selected && game.chess.get(s)?.color === game.turn ? s : null
-    drawBoard()
+async function act(event) {
+  if (sending || !room) return
+  sending = true
+  const revision = epoch
+  try {
+    const data = await api('act', { code: room.code, version: room.events.length, ...event })
+    if (revision === epoch) receive(data)
+  } catch (err) {
+    error(err)
+  } finally {
+    sending = false
   }
 }
-// Keep taps and keyboard clicks native. Begin a drag only after actual motion.
-let drag
-function stopDrag() {
-  $('#floating')?.remove()
-  $('.dragging')?.classList.remove('dragging')
-  drag = null
-}
-board.onpointerdown = e => {
-  const from = e.target.dataset.square
-  if (!e.isPrimary || e.button || !from || game.pending || game.result ||
-      game.chess.get(from)?.color !== game.turn) return
-  drag = { from, id:e.pointerId, x:e.clientX, y:e.clientY }
-}
-window.addEventListener('pointermove', e => {
-  if (drag?.id !== e.pointerId) return
-  if (!drag.image) {
-    if (Math.hypot(e.clientX-drag.x, e.clientY-drag.y)<8) return
-    const from = drag.from
-    if (selected !== from) select(from)
-    if (selected !== from) return stopDrag()
-    // Starting a new match clears any previous pointer state.
-    drag = {from,id:e.pointerId}
-    const cell = board.querySelector('[data-square="'+from+'"]')
-    cell.classList.add('dragging')
-    drag.image = cell.querySelector('img').cloneNode()
-    drag.image.id = 'floating'
-    drag.image.width = cell.clientWidth
-    document.body.append(drag.image)
-    board.setPointerCapture(e.pointerId)
+async function poll() {
+  if (syncing || sending || document.hidden) return
+  syncing = true
+  const revision = epoch
+  try {
+    if (room && !room.result) {
+      const data = await api('game?code=' + room.code)
+      if (revision === epoch && !sending) receive(data)
+    } else if (!lobby.hidden && me.user) await refresh()
+    document.body.classList.remove('offline')
+  } catch (err) {
+    if (revision !== epoch) return
+    if ([401, 403, 404].includes(err.status)) {
+      navigate()
+      error(err)
+      await refresh().catch(error)
+    } else document.body.classList.add('offline')
+  } finally {
+    syncing = false
   }
-  drag.image.style.left = e.clientX+'px'
-  drag.image.style.top = e.clientY+'px'
+}
+let pollTimer
+function schedule(delay) {
+  clearTimeout(pollTimer)
+  pollTimer = setTimeout(loop, delay)
+}
+async function loop() {
+  await poll()
+  schedule(room && !room.result ? 650 : 4500)
+}
+document.addEventListener('visibilitychange', poll)
+async function copy(value) {
+  try {
+    await navigator.clipboard.writeText(value)
+    notice('Copied')
+  } catch {
+    modal('Copy invitation', `<input readonly value="${escape(value)}">`)
+    panel.querySelector('input').select()
+  }
+}
+async function handle(id, value) {
+  if (id === 'close') return panel.close()
+  if (id === 'account') return account()
+  if (id === 'logout') {
+    await api('logout', {})
+    return home()
+  }
+  if (id === 'add') return form('Add friend', nameInput, 'Send request', ({ name }) => handle('friend', name))
+  if (id === 'remove' && me.friends.includes(value))
+    return modal('Remove friend?', small('confirm', 'Remove ' + value, value))
+  if (['confirm', 'friend', 'remove', 'decline'].includes(id)) {
+    await api(
+      id === 'decline' ? 'cancel' : id === 'confirm' ? 'remove' : id,
+      id === 'decline' ? { code: value } : { name: value },
+    )
+    panel.close()
+    return refresh()
+  }
+  if (id === 'copy') return copy(room.code)
+  if (id === 'link') return copy(location.origin + '/?join=' + room.code)
+  if (id === 'cancel') {
+    await api('cancel', { code: room.code })
+    return home()
+  }
+  if (id === 'local') {
+    enter()
+    return startLocal(home, saveLocal)
+  }
+  if (id === 'replay') {
+    enter()
+    return showReplay(records()[Number(value)], home)
+  }
+  if (id in tabs) return navigate(id)
+  if (!me.user) return auth(() => handle(id, value))
+  if (id === 'resume') return load(me.active)
+  if (id === 'create') return connect('create', {})
+  if (id === 'challenge') return connect('create', { friend: value })
+  if (id === 'accept') return connect('join', { code: value })
+  if (id === 'join') return join(value)
+}
+document.addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-action]')
+  if (!btn) return
+  btn.disabled = true
+  try {
+    await handle(btn.dataset.action, btn.dataset.value)
+  } catch (err) {
+    error(err)
+  } finally {
+    btn.disabled = false
+  }
 })
-window.addEventListener('pointerup', e => {
-  if (drag?.id !== e.pointerId) return
-  const to = document.elementFromPoint(e.clientX,e.clientY)?.closest('.legal')
-  const moved = drag.image && to
-  stopDrag()
-  if (moved) select(to.dataset.square)
-})
-window.addEventListener('pointercancel',stopDrag)
-board.onclick = e => {
-  const s = e.target.closest('button')?.dataset.square
-  if (s) select(s)
-}
-
-function resume() {
-  dialog.close()
-  if (started && !game.result && !game.pending && !deadline) deadline = Date.now()+remaining
-}
-dialog.oncancel = e => { e.preventDefault(); resume() }
-function popup(title,html,keepClock=false) {
-  if (!keepClock && deadline) {
-    if (tick()) return
-    deadline = 0
+$('#account').onclick = account
+$('#home').innerHTML = icon('home')
+$('#home').onclick = $('#brand').onclick = () => {
+  if (!lobby.hidden) return navigate()
+  if (room?.result || $('#controls [aria-label="Previous move"]')) return home().catch(error)
+  modal(
+    'Leave board?',
+    `<p>${room ? 'Online clocks keep running. Resume from Play.' : 'An unfinished local game will be lost.'}</p>${primary('play', 'Go to dashboard')}`,
+  )
+  panel.querySelector('.cta').onclick = (e) => {
+    e.stopPropagation()
+    home().catch(error)
   }
-  dialog.innerHTML = `<div class="line"><h2 id="title">${title}</h2><button class="small close" aria-label="Close">${icon('close')}</button></div>${html}`
-  dialog.querySelector('.close').onclick = resume
-  dialog.showModal()
-  dialog.scrollTop = 0
 }
-function cards(side, choose=false) {
-  return perks.map(p=>{
-    const level = side && game.levels[side][p.id] || 0
-    const tag = choose ? 'button' : 'div'
-    return `<${tag} class="perk" data-id="${p.id}">${icon(p.id)}<span>${p.name} ${side?'×'+(level+Number(choose)):''}<small>${p.description}</small></span></${tag}>`
-  }).join('')
-}
-function draft() {
-  popup(names[game.turn]+' • Pick one',
-    '<p>You lost a piece. Clock paused. Effects stack.</p>'+cards(game.turn,true)+
-    '<p>Extra moves cannot capture. Time limit 60s.</p><button class="small">View board</button>')
-  dialog.querySelectorAll('.perk').forEach(btn=>btn.onclick=()=>{
-    if (game.pick(btn.dataset.id)) {
-      beep(940,.22)
-      nextTurn()
+$('#help').onclick = () => guide()
+draw()
+refresh()
+  .then(() => {
+    if (inviteCode) {
+      history.replaceState({}, '', location.pathname)
+      handle('join', inviteCode).catch(error)
     }
   })
-  dialog.querySelector('.small:not(.close)').onclick = resume
-}
-function guide(side) {
-  const intro = side ? '' : `<p>Two players. One device. White moves first. Drag a piece or tap it and a marked square. Checkmate wins.</p>
-  <p>Each turn starts with 30 seconds. At zero, your lowest-value safe piece explodes. Ties start at your home rank, then file A. You lose the turn. Check the blast square below the board. If no piece is safe or you are in check, you lose the match.</p>`
-  popup(side ? names[side]+' powers':'How to play', intro+
-    '<p>After a capture, the player who lost the piece picks one power. The clock stops for the pick. Explosions give no power.</p>'+
-    cards(side)+'<p>Powers stack for the match. Pawns can move two squares again from their start rank. Extra moves cannot capture. Hot Zone adds one square to unlocked powers. Time limit 60s per turn.</p>')
-}
-function pauseMenu() {
-  const moves = log.map((m,i)=>(i%2?'':(i/2+1)+'. ')+m).join(' ')
-  popup('Paused',`<p>${moves || 'No moves yet.'}</p><button class="primary">Resume</button><button class="small">Restart match</button>`)
-  dialog.querySelector('.primary').onclick = resume
-  dialog.querySelector('.small:not(.close)').onclick = () => {
-    popup('Restart match?', '<p>This ends the current match.</p><button class="primary">Restart</button><button class="small">Cancel</button>')
-    dialog.querySelector('.primary').onclick = start
-    dialog.querySelector('.small:not(.close)').onclick = resume
-  }
-}
-$('#flip').innerHTML = icon('flip')
-$('#flip').onclick = () => { flipped = !flipped; render() }
-$('#help').insertAdjacentHTML('beforeend',icon('book'))
-$('#help').onclick = () => guide()
-$('#sound').innerHTML = icon('sound')
-$('#sound').onclick = () => {
-  sound = !sound
-  $('#sound').innerHTML = icon(sound?'sound':'mute')
-  $('#sound').title = sound?'Mute sound':'Enable sound'
-  beep()
-}
-render()
+  .catch(error)
+loop()

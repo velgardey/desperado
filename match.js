@@ -1,0 +1,525 @@
+import { cast, color, emblem, travel } from './effects.js'
+import { power, filters, filterCards } from './library.js'
+import { Game, perks } from './engine.js'
+import { sprites, icon } from './art.js'
+
+const $ = (selector) => document.querySelector(selector)
+const board = $('#board')
+const dialog = $('dialog')
+const names = { w: 'White', b: 'Black' }
+const pieces = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' }
+const squares = Array.from({ length: 64 }, (_, i) => 'abcdefgh'[i % 8] + (8 - Math.floor(i / 8)))
+let game = new Game()
+let flipped = false
+let started = false
+let selected, last, target
+let deadline = 0
+let remaining = 30000
+let sound = true
+let audio
+let log = [],
+  events = []
+let online, side, submit, goHome, save, replay, cursor
+const mine = () => !online || side === game.turn
+const pendingChoice = () => game.pending && mine() && !replay
+function record(event) {
+  events.push(event)
+  if (game.result && save)
+    save({ local: true, w: 'White', b: 'Black', events, result: game.result, ended: Date.now() })
+}
+let noticeTimeout
+
+function beep(freq = 500, duration = 0.09) {
+  if (!sound || !window.AudioContext) return
+  audio ??= new AudioContext()
+  if (audio.state === 'suspended') audio.resume()
+  const osc = audio.createOscillator()
+  const gain = audio.createGain()
+  osc.type = 'square'
+  osc.frequency.value = freq
+  gain.gain.value = 0.045
+  gain.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + duration)
+  osc.connect(gain).connect(audio.destination)
+  osc.start()
+  osc.stop(audio.currentTime + duration)
+}
+export function notice(message) {
+  clearTimeout(noticeTimeout)
+  $('#notice').textContent = message
+  $('#notice').style.display = 'block'
+  noticeTimeout = setTimeout(() => ($('#notice').style.display = ''), 1800)
+}
+
+for (const side of ['b', 'w']) {
+  const panel = document.createElement('div')
+  panel.className = 'player'
+  panel.id = side
+  panel.innerHTML = `<img class="avatar" alt="" src="${sprites[side]}">
+    <div><div class="name">${names[side]}</div><button class="build"></button></div>
+    <div class="badges"></div>
+    <div class="timer">${icon('clock')}<span>00:30</span></div>`
+  panel.querySelector('button').onclick = () => guide(side)
+  $('section').append(panel)
+}
+function paintClock(side, seconds) {
+  const timer = $('#' + side + ' .timer')
+  timer.querySelector('span').textContent =
+    seconds === 60 ? '01:00' : '00:' + String(seconds).padStart(2, '0')
+  timer.classList.toggle('urgent', seconds <= 5)
+}
+function players() {
+  for (const side of ['b', 'w']) {
+    const panel = $('#' + side)
+    panel.querySelector('.name').textContent = online?.[side] || replay?.[side] || names[side]
+    panel.style.order = (side === 'w') !== flipped ? 2 : -1
+    panel.classList.toggle('active', side === game.turn && !game.result)
+    const levels = game.levels[side]
+    const n = Object.values(levels).reduce((a, b) => a + b, 0)
+    panel.querySelector('.build').innerHTML = icon('bolt') + n + ' Power-up' + (n === 1 ? '' : 's')
+    panel.querySelector('.badges').innerHTML = perks
+      .filter((p) => levels[p.id])
+      .slice(-3)
+      .map((p) => `<span title="${p.name}">${emblem(p.id)}×${levels[p.id]}</span>`)
+      .join('')
+    paintClock(side, side === game.turn ? Math.ceil(remaining / 1000) : game.secondsFor(side))
+  }
+}
+function drawBoard() {
+  const moves = selected ? game.moves(selected) : []
+  const fields = new Map()
+  for (const p of perks.filter((p) => p.field && game.levels[game.turn][p.id])) {
+    for (const square of game.fieldSquares(p.id, game.turn)) {
+      const current = fields.get(square) || []
+      current.push(p.id)
+      fields.set(square, current)
+    }
+  }
+  const check = game.chess.isCheck()
+  const focused = document.activeElement.dataset.square
+  board.innerHTML = (flipped ? [...squares].reverse() : squares)
+    .map((s, i) => {
+      const piece = game.chess.get(s)
+      const classes = ['cell']
+      if ((Math.floor(i / 8) + i) % 2) classes.push('dark')
+      if (last?.from === s || last?.to === s) classes.push('last')
+      if (s === selected) classes.push('selected')
+      if (moves.some((m) => m.to === s)) classes.push('legal')
+      if (piece?.type === 'k' && piece.color === game.turn && check) classes.push('check')
+      const effect = moves.find((m) => m.to === s)?.perk
+      const ground = fields.get(s) || []
+      if (effect) classes.push('enhanced')
+      if (ground.length) classes.push('field')
+      const label = piece ? names[piece.color] + ' ' + pieces[piece.type] : 'empty'
+      return `<button data-square="${s}" style="--boost:${effect ? color(effect) : 'transparent'}" title="${effect ? power(effect).name : ground.map((id) => power(id).name).join(', ')}" class="${classes.join(' ')}" aria-label="${s} ${label}" aria-pressed="${s === selected}" ${game.result ? 'disabled' : ''}>
+      ${ground.map((id, i) => `<i class="ground" style="--tile:${color(id)};left:${i * 15 + 4}%"></i>`).join('')}
+      ${piece ? `<img alt="" draggable="false" src="${sprites[piece.color + piece.type]}">` : ''}
+      ${i % 8 === 0 ? `<small class="rank">${s[1]}</small>` : ''}
+      ${i >= 56 ? `<small class="file">${s[0]}</small>` : ''}
+    </button>`
+    })
+    .join('')
+  if (focused) board.querySelector('[data-square="' + focused + '"]')?.focus({ preventScroll: true })
+}
+
+function action(label, fn) {
+  $('#controls').innerHTML = `<button class="primary">${icon('play')}${label}</button>`
+  $('#controls button').onclick = fn
+}
+function render() {
+  drawBoard()
+  players()
+  if (replay) return replayActions()
+  if (online && game.result) return action('Dashboard', goHome)
+  if (online && game.pending && mine()) return action('Pick power-up', draft)
+  if (!started) return action('Start match', start)
+  if (game.result) return action('New match', start)
+  if (!online && game.pending) return action('Pick power-up', draft)
+  const warning = game.pending
+    ? 'Picking a power'
+    : target
+      ? 'Blast at ' + target.toUpperCase()
+      : 'Timeout loses'
+  $('#controls').innerHTML =
+    `<div class="status"><strong>${online ? (mine() ? 'Your turn' : 'Opponent') : names[game.turn] + ' to move'}${game.chess.isCheck() ? ' • Check' : ''}</strong><span>${warning}</span></div>
+    <button class="small" aria-label="${online ? 'Match menu' : 'Pause match'}">${icon(online ? 'book' : 'pause')}</button>`
+  $('#controls button').onclick = pauseMenu
+}
+export function leaveMatch() {
+  deadline = 0
+  started = false
+  dialog.close()
+  stopDrag()
+  replay = online = save = submit = last = selected = target = null
+  game = new Game()
+  events = []
+  log = []
+  remaining = 30000
+}
+export function startLocal(home, store) {
+  leaveMatch()
+  flipped = false
+  goHome = home
+  save = store
+  render()
+}
+function start() {
+  events = []
+  game = new Game()
+  log = []
+  started = true
+  last = null
+  beep(680)
+  nextTurn()
+}
+function nextTurn() {
+  stopDrag()
+  dialog.close()
+  selected = null
+  remaining = game.seconds * 1000
+  target = game.victim
+  deadline = game.pending || game.result ? 0 : Date.now() + remaining
+  render()
+  if (game.result) {
+    popup(game.result, '<button class="primary">Play again</button>')
+    dialog.querySelector('.primary').onclick = start
+  } else if (game.pending) draft()
+}
+function tick() {
+  if (!deadline) return false
+  const before = Math.ceil(remaining / 1000)
+  remaining = Math.max(0, deadline - Date.now())
+  const seconds = Math.ceil(remaining / 1000)
+  if (seconds !== before) {
+    paintClock(game.turn, seconds)
+    if (seconds && seconds <= 5) beep(280)
+  }
+  if (online) {
+    const counter = dialog.querySelector('#pickTime')
+    if (counter) counter.textContent = seconds + 's'
+    return remaining === 0
+  }
+  if (remaining) return false
+  deadline = 0
+  const victim = game.expire()
+  record({ type: 'expire' })
+  last = null
+  log.push(victim ? '×' + victim : 'Timeout')
+  nextTurn()
+  return explosion(victim)
+}
+function explosion(victim) {
+  beep(85, 0.5)
+  if (victim) {
+    const cell = board.querySelector('[data-square="' + victim + '"]')
+    cell.insertAdjacentHTML('beforeend', '<i class="boom"></i>')
+    setTimeout(() => cell.querySelector('.boom')?.remove(), 680)
+    notice(victim.toUpperCase() + ' exploded')
+  }
+  return true
+}
+setInterval(tick, 100)
+document.addEventListener('visibilitychange', tick)
+
+function commit(to, promotion) {
+  if (tick()) return
+  const event = { type: 'move', from: selected, to, promotion: promotion || 'q' }
+  if (online) return submit(event)
+  const move = game.move(selected, to, promotion)
+  if (!move) return
+  record(event)
+  last = move
+  log.push(move.san)
+  beep(move.captured ? 160 : 420)
+  nextTurn()
+  travel(board, move)
+}
+function select(s) {
+  if (replay || !mine() || tick() || game.result) return
+  if (game.pending) return draft()
+  if (!started) {
+    if (game.chess.get(s)?.color !== 'w') return
+    start()
+  }
+  const move = selected && game.moves(selected).find((m) => m.to === s)
+  if (move?.promotion) {
+    popup(
+      'Promote pawn',
+      '<div class="line">' +
+        ['q', 'r', 'b', 'n']
+          .map(
+            (type) =>
+              `<button class="choice" data-type="${type}" aria-label="${pieces[type]}"><img alt="" src="${sprites[game.turn + type]}"></button>`,
+          )
+          .join('') +
+        '</div>',
+      true,
+    )
+    dialog.querySelectorAll('.choice').forEach((btn) => (btn.onclick = () => commit(s, btn.dataset.type)))
+  } else if (move) commit(s)
+  else {
+    selected = s !== selected && game.chess.get(s)?.color === game.turn ? s : null
+    drawBoard()
+  }
+}
+// Keep taps and keyboard clicks native. Begin a drag only after actual motion.
+let drag
+function stopDrag() {
+  $('#floating')?.remove()
+  $('.dragging')?.classList.remove('dragging')
+  drag = null
+}
+board.onpointerdown = (e) => {
+  const from = e.target.dataset.square
+  if (
+    replay ||
+    !mine() ||
+    !e.isPrimary ||
+    e.button ||
+    !from ||
+    game.pending ||
+    game.result ||
+    game.chess.get(from)?.color !== game.turn
+  )
+    return
+  drag = { from, id: e.pointerId, x: e.clientX, y: e.clientY }
+}
+window.addEventListener('pointermove', (e) => {
+  if (drag?.id !== e.pointerId) return
+  if (!drag.image) {
+    if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 8) return
+    const from = drag.from
+    if (selected !== from) select(from)
+    if (selected !== from) return stopDrag()
+    // Starting a new match clears any previous pointer state.
+    drag = { from, id: e.pointerId }
+    const cell = board.querySelector('[data-square="' + from + '"]')
+    cell.classList.add('dragging')
+    drag.image = cell.querySelector('img').cloneNode()
+    drag.image.id = 'floating'
+    drag.image.width = cell.clientWidth
+    document.body.append(drag.image)
+    board.setPointerCapture(e.pointerId)
+  }
+  drag.image.style.left = e.clientX + 'px'
+  drag.image.style.top = e.clientY + 'px'
+})
+window.addEventListener('pointerup', (e) => {
+  if (drag?.id !== e.pointerId) return
+  const to = document.elementFromPoint(e.clientX, e.clientY)?.closest('.legal')
+  const moved = drag.image && to
+  stopDrag()
+  if (moved) select(to.dataset.square)
+})
+window.addEventListener('pointercancel', stopDrag)
+board.onclick = (e) => {
+  const s = e.target.closest('button')?.dataset.square
+  if (s) select(s)
+}
+
+function resume() {
+  dialog.close()
+  if (!online && !replay && started && !game.result && !game.pending && !deadline)
+    deadline = Date.now() + remaining
+}
+dialog.oncancel = (e) => {
+  e.preventDefault()
+  resume()
+}
+function popup(title, html, keepClock = false) {
+  if (!online && !keepClock && deadline) {
+    if (tick()) return
+    deadline = 0
+  }
+  dialog.className = ''
+  dialog.innerHTML = `<div class="line"><h2 id="title">${title}</h2><button class="small close" aria-label="Close">${icon('close')}</button></div>${html}`
+  dialog.querySelector('.close').onclick = resume
+  dialog.showModal()
+  dialog.scrollTop = 0
+}
+function cards(side, choose = false) {
+  const levels = side ? game.levels[side] : {}
+  const options = choose ? game.draftOptions() : []
+  return (
+    perks
+      .filter((p) => choose || !side || levels[p.id])
+      .map((p) => {
+        const level = levels[p.id] || 0
+        const option = options.find((o) => o.id === p.id)
+        const hint = option?.added
+          ? '+' + option.added + ' legal move' + (option.added === 1 ? '' : 's') + ' now'
+          : option?.needsEscape
+            ? 'Checkmate if picked'
+            : ''
+        const tag = choose ? 'button' : 'div'
+        const capped = level >= p.max
+        const text = choose && !capped ? 'Lv. ' + (level + 1) : capped ? 'MAX' : level ? 'Lv. ' + level : ''
+        return `<${tag} class="perk" ${choose && capped ? 'disabled' : ''} data-field="${!!p.field}" data-id="${p.id}">
+      ${emblem(p.id)}<span><b>${p.name}</b> <em>${text}</em>${hint ? '<small class="hint">' + hint + '</small>' : ''}<small>${p.description}</small>${p.upgrade ? '<small>' + p.upgrade + '</small>' : ''}</span></${tag}>`
+      })
+      .join('') || '<p>No powers yet.</p>'
+  )
+}
+function draft() {
+  if (!pendingChoice()) return
+  const countdown = online ? '<span id="pickTime">' + Math.ceil(remaining / 1000) + 's</span>' : ''
+  popup(
+    (online ? 'Your pick' : names[game.turn] + ' picks') + countdown,
+    '<p>' +
+      (online ? 'Pick before zero. First available power applies at zero.' : 'Clock paused. Effects stack.') +
+      '</p>' +
+      filters() +
+      '<div class="choices">' +
+      cards(game.turn, true) +
+      '</div><button class="small">View board</button>',
+  )
+  dialog.className = 'draft'
+  filterCards(dialog)
+  dialog.querySelectorAll('.perk').forEach(
+    (btn) =>
+      (btn.onclick = () => {
+        const id = btn.dataset.id
+        if (online) return submit({ type: 'pick', id })
+        if (game.pick(id)) {
+          record({ type: 'pick', id })
+          log.push(power(id).name)
+          beep(940, 0.22)
+          nextTurn()
+          cast(board, id)
+        }
+      }),
+  )
+  dialog.querySelector('.small:not(.close)').onclick = resume
+}
+export function guide(player) {
+  if (player) return popup(names[player] + ' powers', cards(player))
+  popup(
+    'How to play',
+    `<p>White moves first. Drag a piece or tap it and a marked square. Checkmate wins.</p>
+    <h3>Build your powers</h3><p>Lose a piece to a capture. Pick one upgrade. Online, pick within 45 seconds or get the first available upgrade. Repeat picks increase levels.</p>
+    <p>Colored dots show extra moves. These moves cannot capture. Use them to set up normal attacks. A pawn on its start rank can advance two squares again.</p>
+    <h3>Stack field effects</h3><p>Small marks show your fields. Start on a field for +1 range on scalable piece powers. This bonus applies once per move. Hold Hot Zone for another +1. Range limits still apply.</p>
+    <h3>Beat the clock</h3><p>Each turn starts at 30 seconds. Bonuses can raise this to 60. At zero, your lowest-value safe piece explodes. Ties start at your home rank, then file A. You lose the turn. No free pick.</p>
+    <p>If no piece is safe or you are in check, timeout loses the match. Online clocks keep running in menus.</p>`,
+  )
+}
+function pauseMenu() {
+  const moves = log.map((m, i) => (i % 2 ? '' : i / 2 + 1 + '. ') + m).join(' ')
+  if (online) {
+    popup(
+      'Match menu',
+      `<p>Clock running.</p><p>${moves || 'No moves yet.'}</p><button class="primary">Return</button><button class="small">Resign</button>`,
+    )
+    dialog.querySelector('.primary').onclick = resume
+    dialog.querySelector('.small:not(.close)').onclick = () => {
+      popup('Resign match?', '<p>Your opponent wins.</p><button class="primary">Resign</button>')
+      dialog.querySelector('.primary').onclick = () => submit({ type: 'resign' })
+    }
+    return
+  }
+  popup(
+    'Paused',
+    `<p>${moves || 'No moves yet.'}</p><button class="primary">Resume</button><button class="small">Restart match</button>`,
+  )
+  dialog.querySelector('.primary').onclick = resume
+  dialog.querySelector('.small:not(.close)').onclick = () => {
+    popup(
+      'Restart match?',
+      '<p>This ends the current match.</p><button class="primary">Restart</button><button class="small">Cancel</button>',
+    )
+    dialog.querySelector('.primary').onclick = start
+    dialog.querySelector('.small:not(.close)').onclick = resume
+  }
+}
+$('#flip').innerHTML = icon('flip')
+$('#flip').onclick = () => {
+  flipped = !flipped
+  render()
+}
+$('#help').innerHTML = icon('book')
+$('#help').onclick = () => guide()
+$('#sound').innerHTML = icon('sound')
+$('#sound').onclick = () => {
+  sound = !sound
+  $('#sound').innerHTML = icon(sound ? 'sound' : 'mute')
+  $('#sound').title = sound ? 'Mute sound' : 'Enable sound'
+  beep()
+}
+
+function apply(event) {
+  let victim
+  if (event.type === 'move') {
+    last = game.move(event.from, event.to, event.promotion)
+    log.push(last.san)
+  } else if (event.type === 'pick') {
+    game.pick(event.id)
+    log.push(power(event.id).name)
+  } else if (event.type === 'expire') {
+    victim = game.expire()
+    last = null
+    log.push(victim ? '×' + victim : 'Timeout')
+  } else if (event.type === 'resign') log.push(names[event.side] + ' resigned')
+  return victim
+}
+
+export function updateRoom(data, user, send, home) {
+  const first = !online
+  if (first) {
+    leaveMatch()
+    side = data.w === user ? 'w' : 'b'
+    flipped = side === 'b'
+    submit = send
+    goHome = home
+    started = true
+  }
+  dialog.close()
+  stopDrag()
+  selected = null
+  let victim
+  for (const event of data.events.slice(online?.events.length || 0)) victim = apply(event)
+  online = data
+  game.result = data.result
+  remaining = data.result ? game.seconds * 1000 : Math.max(0, data.deadline - data.now)
+  deadline = data.result ? 0 : Date.now() + remaining
+  target = game.victim
+  render()
+  const event = data.events.at(-1)
+  if (!first && event) {
+    if (event.type === 'move') {
+      travel(board, last)
+      beep(last.captured ? 160 : 420)
+    }
+    if (event.type === 'expire') explosion(victim)
+    if (event.type === 'pick') {
+      cast(board, event.id)
+      beep(940, 0.22)
+      notice(power(event.id).name)
+    }
+  }
+  if (data.result) {
+    popup(data.result, '<button class="primary">Dashboard</button>')
+    dialog.querySelector('.primary').onclick = home
+  } else if (pendingChoice()) draft()
+}
+export function showReplay(record, home) {
+  leaveMatch()
+  replay = record
+  goHome = home
+  flipped = false
+  seek(record.events.length)
+}
+function seek(index) {
+  game = new Game()
+  log = []
+  last = null
+  cursor = index
+  for (const event of replay.events.slice(0, index)) apply(event)
+  render()
+}
+function replayActions() {
+  $('#controls').innerHTML =
+    `<button class="small" aria-label="Previous move" ${cursor ? '' : 'disabled'}>◀</button>
+    <div class="status"><strong>${cursor}/${replay.events.length}</strong><span>${log.at(-1) || 'Start position'}</span></div>
+    <button class="small" aria-label="Next move" ${cursor < replay.events.length ? '' : 'disabled'}>▶</button>`
+  $('#controls button').onclick = () => seek(cursor - 1)
+  $('#controls button:last-child').onclick = () => seek(cursor + 1)
+}

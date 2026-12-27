@@ -1,47 +1,84 @@
 # Blitzbreak
 
-Mobile browser chess for two players on one device. No network calls during play.
-Use the flip button to change sides. Tap or drag to move. Open the book for rules.
+Mobile-first chess for two players. Play on one device or challenge a friend online.
+Checkmate wins. Castling, promotion, en passant, stalemate and automatic draw rules apply.
 
-## Play
+## Play together
 
-Checkmate wins. Normal moves, promotion, en passant and castling apply.
-A capture gives the player who lost a piece one pick. The clock stops for the pick.
-All choices stay available. No random rolls.
+- **Local play** — Tap a piece and a marked square, or drag. Flip the board to change seats. Pause to see moves or restart. Reloading ends an unfinished local match.
+- **Online** — Open the same server on both devices. Each player needs a separate account. Select **Create room**. Share the link or the 12-character code. The guest selects **Join room**. The host plays White. The clock starts when Black joins.
+- **Friends** — Add a player by username. After acceptance, select **Challenge** for a private room. Only that friend can join. An open room accepts anyone with the code.
+- **Reconnect** — Sign in and select **Resume room**. Each account can have one active room. Online clocks run while disconnected. Use the match menu to resign.
+- **History** — Select a result to step through moves, explosions and upgrades. The dashboard shows up to 30 recent online games per account and 30 local games per browser. Online statistics cover those recent online games. Local records are shared on the device.
 
-| Power | Effect | Repeat pick |
-| --- | --- | --- |
-| Moonwalk | Move a pawn back one square. | +1 range. Each pick adds 2 seconds. |
-| Can't See Me | Slide a knight one square along a rank or file. | +1 range. Each pick adds 2 seconds. |
-| Hot Zone | Hold d4, d5, e4 or e5. Add one square to both unlocked powers. | Each pick adds 4 seconds while active. Range bonus applies once. |
+## Rules
 
-Extra moves need a clear path and an empty target. Maximum range is three squares.
-A pawn can move back to its own back rank. From its start rank it can advance two squares again.
-Check center control before the move. For example, one Moonwalk pick plus active Hot Zone
-lets a pawn retreat two squares. That turn lasts 36 seconds.
+After a capture, the player who lost a piece picks an upgrade. No random draws. All picks stay active for that side. Pick up to three levels per effect. The clock stops for a local pick. Online, the first available upgrade applies after 45 seconds.
 
-A capture can leave a player in apparent mate. If a pick can save the king, the player gets that choice.
-The wrong pick can end the match. A forced mate still wins. Standard draw conditions apply.
-The game applies the threefold and fifty-move draws automatically.
+An upgrade adds movement options. Extra moves need an empty destination and cannot capture. They never change attack squares. Only a normal move can promote a pawn. Check still requires a legal reply. If an upgrade can save the king after a capture, the player can pick it before mate is final.
+
+| Power | First level |
+| --- | --- |
+| Moonwalk | Slide a pawn back one square. Return to the start rank for a new two-step. |
+| Can't See Me | Slide a knight one square along a rank or file. |
+| Titan Snap | Vault a rook over one adjacent piece along a rank or file. |
+| Force Pull | Slide a bishop one square toward your king along a rank or file. |
+| Micro Shift | Slide a pawn one square sideways. |
+| Iron Hex | Slide a rook one square diagonally. |
+| Blink Drive | Vault a bishop diagonally over one adjacent piece. |
+| Air Jordan | Jump a knight two squares along a rank or file. |
+| Royal Flush | Jump a queen like a knight. |
+| Fast Forward | Advance a pawn two clear squares before promotion. En passant applies. |
+
+Each power level adds two seconds. Repeats add one square of range to slides and jumps, up to three for slides and four for jumps. Royal Flush and Fast Forward have fixed range. Their repeats add time only.
+
+| Field | Effect |
+| --- | --- |
+| Hot Zone | Hold d4, d5, e4 or e5. Add one square to scalable powers and field slides. |
+| Ice Age | From file c or f, slide any piece except the king sideways. |
+| Warp Pipes | Cross between files a and h on ranks 4 and 5. Level two adds ranks 3 and 6. Level three adds ranks 2 and 7. Kings excluded. |
+| Fort Knox | From your first two ranks, slide bishops and knights forward. |
+| Thunder Road | From a long diagonal, slide pawns and knights diagonally forward. |
+
+Hold a field with any friendly piece for two extra seconds per level, or four for Hot Zone. Field slides start at one square. They gain one square per repeat. Start on an owned field other than Hot Zone for one extra square of range on scalable piece powers. Overlapping local fields grant this bonus once. Hot Zone stacks with that bonus. Range limits still apply.
+
+For example, hold d4 with Hot Zone and put a pawn on c5 with Ice Age and Moonwalk. If the path is clear, that pawn can retreat to c2. Micro Shift can move it to an open file on a later turn.
 
 ## Clock
 
-Each turn gets 30 seconds plus bonuses, up to 60 seconds.
-At zero, the indicated piece explodes. The turn ends. No pick.
-The game selects the least valuable piece that leaves both kings safe.
-For ties, start at the player's home rank, then scan files A to H.
+Each turn lasts 30 seconds plus bonuses, up to 60 seconds. At zero, the indicated piece explodes. The turn ends. No pick.
+The game selects the lowest-value piece that leaves both kings safe. Resolve ties from the player's home rank, then file A to H.
 Timeout in check or without a safe piece loses the game.
-Use pause to see moves or restart. Reloading ends the match.
 
 ## Development
 
-Use Node.js 22.12+ or 24. Run these commands from the project root.
+Use Node.js 24. Run from the repository root.
 
 ```sh
 npm ci
 npm run dev
 ```
 
-Run `npm test` for rules. Run `npm run build` for static files in `dist/`.
-Then run `npm run smoke` for the Chromium tests. If system Chromium is absent,
-run `npx playwright install chromium` first.
+Run the following checks. The browser suites use system Chromium or Playwright Chromium. If needed, install it with `npx playwright install chromium`.
+
+```sh
+npm test
+npm run build
+npm run smoke
+npm run online
+```
+
+## Host the game
+
+Run one Node process on a persistent host. Use a private database path outside the checkout.
+The server serves the web client and the API on the same port. Static hosting alone cannot run online play.
+
+```sh
+npm ci
+npm run build
+PORT=3000 npm start
+```
+
+Use the host's network address on a trusted LAN. For internet play, use HTTPS, a reverse proxy that sets X-Forwarded-Proto to https, and access controls appropriate for your group. The login limit is 30 attempts per minute per direct peer. A reverse proxy shares this limit across its users. Use one server process per database so clocks have one owner. Do not run dev and production against the same database at once.
+
+SQLite defaults to `~/.blitzbreak/arena.sqlite`. Set `BLITZ_DB` to an absolute path on a persistent volume to override it. For tests use `:memory:`. Keep database backups private. Accounts use salted scrypt hashes and 30-day session cookies. This version has no password recovery or email verification. The database keeps match event logs for replay. The server validates turns, choices and timers. Clients poll the server and can resume from the recorded events.

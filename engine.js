@@ -106,6 +106,30 @@ export class Game {
     return Boolean(perk && (this.levels[this.turn][id] || 0) < perk.max)
   }
 
+  // Evaluate picks on the current position, without touching live clocks, levels or history.
+  draftOptions() {
+    if (!this.pending) return []
+    const levels = this.levels[this.turn]
+    const pieces = this.chess.board().flat().filter(p => p?.color === this.turn && p.type !== 'k')
+    const ordinary = this.chess.moves({ verbose: true })
+    const options = pieces.map(({square}) => {
+      const standard = ordinary.filter(m => m.from === square)
+      const before = this.#specialMoves(square, levels, standard)
+      return {square, standard, before: new Set(before.map(m => m.to))}
+    })
+    const needsEscape = this.chess.isCheck() && !ordinary.length && options.every(p => !p.before.size)
+    return perks.filter(p => this.canPick(p.id)).map(({id}) => {
+      const after = { ...levels, [id]: (levels[id] || 0) + 1 }
+      let added = 0
+      for (const {square, standard, before} of options) {
+        for (const move of this.#specialMoves(square, after, standard)) {
+          if (!before.has(move.to)) added++
+        }
+      }
+      return { id, added, needsEscape }
+    })
+  }
+
   pick(id) {
     if (!this.pending || !this.canPick(id)) return false
     const levels = this.levels[this.turn]
