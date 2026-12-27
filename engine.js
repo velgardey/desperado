@@ -98,7 +98,9 @@ export class Game {
     // Standard SAN cannot account for a perk that makes check escapable.
     if (this.chess.isCheck()) san += this.result?.endsWith('checkmate') ? '#' : '+'
     if (choice.perk) return { from, to, san, perk: choice.perk }
-    return captured ? { from, to, san, captured } : { from, to, san }
+    if (!captured) return { from, to, san }
+    const captureSquare = choice.isEnPassant() ? to[0] + from[1] : to
+    return { from, to, san, captured, captureSquare }
   }
 
   canPick(id) {

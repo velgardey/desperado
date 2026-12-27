@@ -4,8 +4,8 @@ const slide = '+1 range per repeat, max 3 squares.'
 const leap = '+1 range per repeat, max 4 squares.'
 const fixed = 'Fixed range. Repeat for time.'
 
-function power(id, name, description, upgrade, combo) {
-  return { id, name, description, upgrade: upgrade + ' +2s per level.', combo, max: 3, field: false }
+function power(id, piece, name, description, upgrade, combo) {
+  return { id, piece, name, description, upgrade: upgrade + ' +2s per level.', combo, max: 3, field: false }
 }
 
 function field(id, name, description, upgrade, combo) {
@@ -15,25 +15,25 @@ function field(id, name, description, upgrade, combo) {
 }
 
 export const perks = [
-  power('moon', 'Moonwalk', 'Pawns slide back one square.', slide,
+  power('moon', 'p', 'Moonwalk', 'Pawns slide back one square.', slide,
     'Retreat onto an Ice Age square to set up a sideways slide.'),
-  power('ghost', "Can't See Me", 'Knights slide one square along a rank or file.', slide,
+  power('ghost', 'n', "Can't See Me", 'Knights slide one square along a rank or file.', slide,
     'Hold the center with Hot Zone to slide two and block a check.'),
-  power('titan', 'Titan Snap', 'Rooks jump an adjacent piece in a straight line and land just beyond it.', leap,
+  power('titan', 'r', 'Titan Snap', 'Rooks jump an adjacent piece in a straight line and land just beyond it.', leap,
     'Vault your pawn, then use Iron Hex to change files.'),
-  power('force', 'Force Pull', 'Bishops slide one square along a rank or file toward your king.', slide,
+  power('force', 'b', 'Force Pull', 'Bishops slide one square along a rank or file toward your king.', slide,
     'Pull a bishop onto a Fort Knox square to open a forward slide.'),
-  power('micro', 'Micro Shift', 'Pawns slide sideways one square.', slide,
+  power('micro', 'p', 'Micro Shift', 'Pawns slide sideways one square.', slide,
     'Shift to an open file before using Fast Forward.'),
-  power('doom', 'Iron Hex', 'Rooks slide one square diagonally.', slide,
+  power('doom', 'r', 'Iron Hex', 'Rooks slide one square diagonally.', slide,
     'Step onto the edge, then take Warp Pipes across the board.'),
-  power('blink', 'Blink Drive', 'Bishops jump an adjacent piece diagonally and land just beyond it.', leap,
+  power('blink', 'b', 'Blink Drive', 'Bishops jump an adjacent piece diagonally and land just beyond it.', leap,
     'Jump your pawn from a Fort Knox square and land up to three away.'),
-  power('wing', 'Air Jordan', 'Knights jump two squares along a rank or file.', leap,
+  power('wing', 'n', 'Air Jordan', 'Knights jump two squares along a rank or file.', leap,
     'Jump a pawn to reach a pipe on the edge.'),
-  power('crown', 'Royal Flush', 'Queens can jump like knights.', fixed,
+  power('crown', 'q', 'Royal Flush', 'Queens can jump like knights.', fixed,
     'Jump onto d4 to activate Hot Zone for your team.'),
-  power('dash', 'Fast Forward', 'Pawns can advance two clear squares, stopping short of promotion. En passant applies.', fixed,
+  power('dash', 'p', 'Fast Forward', 'Pawns can advance two clear squares, stopping short of promotion. En passant applies.', fixed,
     'Race onto a long diagonal to use Thunder Road.'),
   field('zone', 'Hot Zone', 'Hold d4, d5, e4 or e5 for +1 range to all scalable powers and fields.', 'Range bonus applies once.',
     'Combine with Ice Age to retreat three squares with one Moonwalk.'),

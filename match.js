@@ -1,7 +1,7 @@
 import { cast, color, emblem, travel } from './effects.js'
 import { power } from './library.js'
 import { rollOffer, legacyOffer } from './draft.js'
-import { meter, paintMeter, slots, hideTip, offerCards, relic } from './interface.js'
+import { meter, paintMeter, inventory, hideTip, offerCards, relic } from './interface.js'
 import { Game, perks } from './engine.js'
 import { sprites, icon } from './art.js'
 
@@ -14,7 +14,7 @@ const squares = Array.from({ length: 64 }, (_, i) => 'abcdefgh'[i % 8] + (8 - Ma
 let game = new Game()
 let flipped = false
 let started = false
-let selected, last, target
+let selected, last, target, capture
 let deadline = 0
 let remaining = 30000
 let sound = true
@@ -55,16 +55,34 @@ export function notice(message) {
   noticeTimeout = setTimeout(() => ($('#notice').style.display = ''), 1800)
 }
 
+function inspect(side, perk) {
+  const affected = perk.field
+    ? game.fieldSquares(perk.id, side)
+    : game.chess.findPiece({ type: perk.piece, color: side })
+  board.style.setProperty('--inspect', color(perk.id))
+  for (const square of affected) {
+    board.querySelector('[data-square="' + square + '"]').classList.add('inspected')
+  }
+  if (perk.field) {
+    return affected.some((square) => game.chess.get(square)?.color === side)
+      ? 'Field held · Time bonus active'
+      : 'Field open · No time bonus'
+  }
+  return affected.length ? '' : 'No matching pieces on the board'
+}
+
+const updateSlots = {}
 for (const side of ['b', 'w']) {
   const panel = document.createElement('div')
   panel.className = 'player'
   panel.id = side
   panel.innerHTML = `<img class="avatar" alt="" src="${sprites[side]}">
     <div class="identity"><div class="name">${names[side]}</div><button class="build"></button></div>
-    <div class="slots"></div>
+    <div class="inventory"></div>
     ${meter(names[side] + ' turn time')}`
   panel.querySelector('button').onclick = () => guide(side)
   $('section').append(panel)
+  updateSlots[side] = inventory(panel.querySelector('.inventory'), names[side], (perk) => inspect(side, perk))
 }
 function paintClock() {
   board.classList.toggle('urgent', !!deadline && !game.pending && remaining <= 5000)
@@ -89,8 +107,8 @@ function players() {
       icon('bolt') +
       (online || replay ? names[side] + ' · ' + count : count + ' power' + (count === 1 ? '' : 's'))
     build.ariaLabel = name + ' powers'
-    slots(panel.querySelector('.slots'), levels)
-    panel.querySelector('.fuse').hidden = !!(replay || game.result || side !== game.turn)
+    updateSlots[side](levels)
+    panel.querySelector('.fuse').hidden = !!(!started || replay || game.result || side !== game.turn)
   }
   paintClock()
 }
@@ -137,6 +155,9 @@ function action(label, fn) {
   $('#controls button').onclick = fn
 }
 function render() {
+  // A newer online event supersedes any capture still on screen.
+  capture = null
+  $('#flip').disabled = false
   drawBoard()
   players()
   if (replay) return replayActions()
@@ -156,6 +177,8 @@ function render() {
   $('#controls button').onclick = pauseMenu
 }
 export function leaveMatch() {
+  capture = null
+  $('#flip').disabled = false
   hideTip()
   deadline = 0
   started = false
@@ -183,7 +206,27 @@ function start() {
   beep(680)
   nextTurn()
 }
-function nextTurn() {
+function presentMove(move, after) {
+  const effect = move && travel(board, move, game.turn)
+  if (!effect) return after()
+  capture = effect
+  $('#flip').disabled = true
+  const action = $('#controls .primary')
+  if (action) action.disabled = true
+  function finish() {
+    if (capture !== effect) return
+    // Help or the leave confirmation can open during impact.
+    const open = $('dialog[open]')
+    if (open) return open.addEventListener('close', finish, { once: true })
+    capture = null
+    $('#flip').disabled = false
+    if (action) action.disabled = false
+    after()
+  }
+  effect.then(finish)
+}
+
+function nextTurn(move) {
   stopDrag()
   dialog.close()
   selected = null
@@ -191,10 +234,12 @@ function nextTurn() {
   target = game.victim
   deadline = game.pending || game.result ? 0 : Date.now() + remaining
   render()
-  if (game.result) {
-    popup(game.result, relic('cup') + '<button class="primary">Play again</button>')
-    dialog.querySelector('.primary').onclick = start
-  } else if (game.pending) draft()
+  presentMove(move, () => {
+    if (game.result) {
+      popup(game.result, relic('cup') + '<button class="primary">Play again</button>')
+      dialog.querySelector('.primary').onclick = start
+    } else if (game.pending) draft()
+  })
 }
 function tick() {
   if (!deadline) return false
@@ -241,8 +286,7 @@ function commit(to, promotion) {
   last = move
   log.push(move.san)
   beep(move.captured ? 160 : 420)
-  nextTurn()
-  travel(board, move)
+  nextTurn(move)
 }
 function select(s) {
   if (replay || !mine() || tick() || game.result) return
@@ -360,7 +404,7 @@ function cards(player) {
   )
 }
 function draft() {
-  if (!pendingChoice()) return
+  if (capture || !pendingChoice()) return
   const offer = (online?.events || events).at(-1)?.offer || legacyOffer(game)
   popup(
     online ? 'Your pick' : names[game.turn] + ' picks',
@@ -392,7 +436,7 @@ export function guide(player) {
   popup(
     'How to play',
     `<div class="rule-art">${relic('duel')}</div><p>White moves first. Drag a piece or tap it and a marked square. Checkmate wins.</p>
-    <h3>Build your powers</h3><p>Lose a piece to a capture. Choose one of three random upgrades. Online, pick within 45 seconds or get the first card. Tap or hover over a slot to inspect it. Swipe the slots for more. Repeat picks increase levels.</p>
+    <h3>Build your powers</h3><p>Lose a piece to a capture. Choose one of three random upgrades. Online, pick within 45 seconds or get the first card. Tap or hover over a slot to highlight its pieces or field. Swipe, scroll or use the arrows to see more. Select the power count for combo tips. Repeat picks increase levels.</p>
     <p>Colored dots show extra moves. These moves cannot capture. Use them to set up normal attacks. A pawn on its start rank can advance two squares again.</p>
     <h3>Stack field effects</h3><p>Small marks show your fields. Start on a field for +1 range on scalable piece powers. This bonus applies once per move. Hold Hot Zone for another +1. Range limits still apply.</p>
     <h3>Beat the clock</h3><p>The bar under your name shows your time. Each turn starts at 30 seconds. Bonuses can raise this to 60. At zero, your lowest-value safe piece explodes. Ties start at your home rank, then file A. You lose the turn. No free pick.</p>
@@ -493,7 +537,6 @@ export function updateRoom(data, user, send, home) {
   const event = data.events.at(-1)
   if (!first && event) {
     if (event.type === 'move') {
-      travel(board, last)
       beep(last.captured ? 160 : 420)
     }
     if (event.type === 'expire') explosion(victim)
@@ -503,31 +546,37 @@ export function updateRoom(data, user, send, home) {
       notice(power(event.id).name)
     }
   }
-  if (data.result) {
-    popup(data.result, relic('cup') + '<button class="primary">Dashboard</button>')
-    dialog.querySelector('.primary').onclick = home
-  } else if (pendingChoice()) draft()
+  // Resume a saved draft immediately. Animate only new arrivals.
+  presentMove(!first && event?.type === 'move' ? last : null, () => {
+    if (data.result) {
+      popup(data.result, relic('cup') + '<button class="primary">Dashboard</button>')
+      dialog.querySelector('.primary').onclick = home
+    } else if (pendingChoice()) draft()
+  })
 }
 export function showReplay(record, home) {
   leaveMatch()
   replay = record
   goHome = home
   flipped = false
+  cursor = null
   seek(record.events.length)
 }
 function seek(index) {
   game = new Game()
   log = []
   last = null
+  const playMove = cursor !== null && index === cursor + 1 && replay.events[cursor]?.type === 'move'
   cursor = index
   for (const event of replay.events.slice(0, index)) apply(event)
   render()
+  if (playMove) travel(board, last, game.turn)
 }
 function replayActions() {
   $('#controls').innerHTML =
-    `<button class="small" aria-label="Previous move" ${cursor ? '' : 'disabled'}>◀</button>
+    `<button class="small" aria-label="Previous move" ${cursor ? '' : 'disabled'}>${icon('right')}</button>
     <div class="status"><strong>${cursor}/${replay.events.length}</strong><span>${log.at(-1) || 'Start position'}</span></div>
-    <button class="small" aria-label="Next move" ${cursor < replay.events.length ? '' : 'disabled'}>▶</button>`
+    <button class="small" aria-label="Next move" ${cursor < replay.events.length ? '' : 'disabled'}>${icon('right')}</button>`
   $('#controls button').onclick = () => seek(cursor - 1)
   $('#controls button:last-child').onclick = () => seek(cursor + 1)
 }
@@ -538,6 +587,7 @@ window.addEventListener('keydown', (event) => {
     selected = null
     drawBoard()
   }
+  if (event.target.closest('.inventory')) return
   if (replay && event.key === 'ArrowLeft' && cursor > 0) seek(cursor - 1)
   if (replay && event.key === 'ArrowRight' && cursor < replay.events.length) seek(cursor + 1)
 })

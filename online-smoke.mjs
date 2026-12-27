@@ -47,16 +47,29 @@ async function player(name) {
 }
 try {
   const [a, b] = await Promise.all([player('Nova' + suffix), player('Celeste' + suffix)])
-  await a.action('friends')
+  await a.tap('#tabs [data-action="friends"]')
   await a.action('add')
   await a.el('[name="name"]').fill('Celeste' + suffix)
   await a.tap('form .cta')
-  await b.action('friends')
+  await b.tap('#tabs [data-action="friends"]')
   await b.action('friend')
   await a.action('challenge')
   await b.action('accept')
   await a.move('e2', 'e4')
   await b.move('d7', 'd5')
+  await b.page.evaluate(() => {
+    window.captureOrder = []
+    const observer = new MutationObserver(() => {
+      const phase = document.querySelector('.capture')
+        ? 'capture'
+        : document.querySelector('.draft[open]')
+          ? 'draft'
+          : ''
+      if (phase && phase !== window.captureOrder.at(-1)) window.captureOrder.push(phase)
+      if (phase === 'draft') observer.disconnect()
+    })
+    observer.observe(document.body, { childList: true, subtree: true })
+  })
   await a.move('e4', 'd5')
   async function draftIds() {
     await b.el('.draft .offer').first().waitFor()
@@ -64,6 +77,7 @@ try {
     return b.el('.draft .offer').evaluateAll((cards) => cards.map((card) => card.dataset.id))
   }
   const choices = await draftIds()
+  assert.deepEqual(await b.page.evaluate(() => window.captureOrder), ['capture', 'draft'])
   assert.equal(new Set(choices).size, 3)
   await b.page.reload()
   await b.action('resume')

@@ -1,3 +1,5 @@
+import { sprites } from './art.js'
+
 // Positions in the 5 × 3 atlas. Each power has a different entrance and trail.
 const fx = {
   moon: ['#ffdf78', 'translate(55%,0) rotate(-22deg)', 'translate(-14%,-12%)', 'slide'],
@@ -82,7 +84,53 @@ export function cast(root, id) {
   }
 }
 
-export function travel(board, move) {
+// Rebuild the lost sprite on its original square. The attacker arrives first,
+// then the sprite flashes and breaks into tiles cut from the same artwork.
+function shatter(square, sprite, impact) {
+  const layer = document.createElement('span')
+  layer.className = 'capture'
+  layer.setAttribute('aria-hidden', 'true')
+  layer.style.setProperty('--sprite', `url(${sprite})`)
+  square.append(layer)
+  layer.animate(
+    [
+      { filter: 'brightness(1)' },
+      { filter: 'brightness(4) sepia(1)', offset: 0.34 },
+      { filter: 'brightness(1.3)' },
+    ],
+    { delay: impact, duration: 120 },
+  )
+  const shards = []
+  for (let i = 0; i < 16; i++) {
+    const col = i % 4,
+      row = Math.floor(i / 4)
+    const tile = document.createElement('i')
+    tile.style.left = 25 * col + '%'
+    tile.style.top = 25 * row + '%'
+    tile.style.backgroundPosition = `${(100 * col) / 3}% ${(100 * row) / 3}%`
+    layer.append(tile)
+    const dx = (col - 1.5) * (140 + row * 30)
+    const dy = (row - 1.5) * 110
+    const tilt = (col - 1.5) * 48
+    shards.push(
+      tile.animate(
+        [
+          { transform: 'none', opacity: 1 },
+          {
+            transform: `translate(${dx * 0.72}%, ${dy - 130}%) rotate(${tilt}deg)`,
+            opacity: 1,
+            offset: 0.48,
+          },
+          { transform: `translate(${dx}%, ${dy + 80}%) rotate(${tilt * 2}deg) scale(.15)`, opacity: 0 },
+        ],
+        { delay: impact + 55, duration: 420, fill: 'both', easing: 'ease-out' },
+      ).finished,
+    )
+  }
+  return Promise.allSettled(shards).then(() => layer.remove())
+}
+
+export function travel(board, move, capturedSide) {
   if (!move || reduced.matches) return
   const cell = (s) => board.querySelector('[data-square="' + s + '"]')
   const piece = cell(move.to)?.querySelector('img')
@@ -96,6 +144,19 @@ export function travel(board, move) {
   const mid = `translate(${x / 2}px,${y / 2 - (jump ? end.height * 0.6 : 0)}px) scale(${shrink ? 0.15 : jump ? 1.25 : 1})`
   piece.style.position = 'relative'
   piece.style.zIndex = 4
+  const impact = 180
+  if (move.captured) {
+    piece.animate(
+      [
+        { transform: `translate(${x}px,${y}px)` },
+        { transform: 'scale(1.15)', offset: 0.5 },
+        { transform: 'scale(.9)', offset: 0.68 },
+        { transform: 'none' },
+      ],
+      { duration: impact * 2, easing: 'linear' },
+    ).onfinish = () => (piece.style.zIndex = '')
+    return shatter(cell(move.captureSquare), sprites[capturedSide + move.captured], impact)
+  }
   piece.animate([{ transform: `translate(${x}px,${y}px)` }, { transform: mid }, { transform: 'none' }], {
     duration: move.perk ? 340 : 165,
     easing: 'ease-out',

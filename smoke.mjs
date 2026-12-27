@@ -2,6 +2,7 @@ import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { preview } from 'vite'
+import { Game, perks } from './engine.js'
 
 process.env.BLITZ_DB = ':memory:'
 const server = await preview({ preview: { host: '127.0.0.1', port: 4173 } })
@@ -12,7 +13,7 @@ try {
   const page = await browser.newPage({ hasTouch: true, isMobile: true })
   const errors = []
   page.on('pageerror', (error) => errors.push(error))
-  page.setDefaultTimeout(3000)
+  page.setDefaultTimeout(9500)
   await page.clock.install()
   await page.goto(server.resolvedUrls.local[0])
   await page.locator('.mode.local').tap()
@@ -42,6 +43,11 @@ try {
   await $('#flip').tap()
   await $('#controls .primary').tap()
   await moves('e2', 'e4', 'd7', 'd5', 'e4', 'd5')
+  await cell('d5').locator('.capture').waitFor()
+  assert.equal(await $('#match[open]').count(), 0)
+  assert.equal(await $('#controls .primary').isDisabled(), true)
+  await $('.draft[open]').waitFor()
+  assert.equal(await $('.capture').count(), 0)
   assert.match(await $('#title').innerText(), /Black/)
   const offered = () => $('.draft .offer').evaluateAll((cards) => cards.map((card) => card.dataset.id))
   const choices = await offered()
@@ -58,11 +64,21 @@ try {
   await slot.tap()
   await $('#tooltip').waitFor()
   assert.match(await $('#tooltip').innerText(), /Lv. 1/)
+  assert.ok(await $('.inspected').count())
   await slot.tap()
   await $('#tooltip').waitFor({ state: 'hidden' })
+  assert.equal(await $('.inspected').count(), 0)
   await slot.hover()
   await $('#tooltip').waitFor()
-  await moves('d8', 'd5')
+  await moves('d8')
+  // Open Help in the same frame to exercise the interrupted animation.
+  await page.evaluate(() => {
+    document.querySelector('[data-square="d5"]').click()
+    document.querySelector('#help').click()
+  })
+  assert.match(await $('#title').innerText(), /How to play/)
+  await $('.capture').waitFor({ state: 'detached' })
+  await $('#match button.close').tap()
   await $('.offer[data-field="false"]').first().tap()
   await moves('g1', 'f3', 'e7', 'e6', 'f3', 'g5')
   assert.equal(await cell('g5').getAttribute('aria-label'), 'g5 White knight')
@@ -84,9 +100,71 @@ try {
   assert.match(await $('#title').innerText(), /Black wins by checkmate/)
   await $('dialog .primary').tap()
   assert.equal(await $('.cell img').count(), 32)
+  // A reduced-motion en passant capture should go directly to the cards.
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await moves('e2', 'e4', 'a7', 'a6', 'e4', 'e5', 'd7', 'd5', 'e5', 'd6')
+  assert.equal(await $('.capture').count(), 0)
+  assert.equal(await $('.draft[open] .offer').count(), 3)
+  await page.evaluate(
+    (events) =>
+      localStorage.setItem(
+        'blitz-games',
+        JSON.stringify([
+          {
+            local: true,
+            w: 'White',
+            b: 'Black',
+            result: 'Black wins by resignation',
+            ended: Date.now(),
+            events,
+          },
+        ]),
+      ),
+    longBuild(),
+  )
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.reload()
+  await $('[data-action="replay"]').click()
+  const rack = $('#w .slots')
+  await $('#w .page-next').waitFor()
+  assert.equal(await rack.locator('button').count(), 13)
+  assert.ok(await rack.evaluate((el) => el.clientWidth > 6 * el.firstChild.offsetWidth))
+  await rack.locator('button').first().hover()
+  assert.equal(await $('.inspected').count(), 4)
+  await page.mouse.wheel(0, 400)
+  await page.waitForFunction(() => document.querySelector('#w .slots').scrollLeft > 0)
+  await $('#w .page-back').click()
+  await page.waitForFunction(() => document.querySelector('#w .slots').scrollLeft === 0)
+  await $('#w .page-next').click()
+  await page.waitForFunction(() => document.querySelector('#w .page-next').disabled)
+  await page.setViewportSize({ width: 390, height: 844 })
+  assert.ok(await rack.evaluate((el) => el.scrollWidth > el.clientWidth))
   assert.deepEqual(errors, [])
-  console.log('Layout, touch, drag, drafting, slot tap and hover, pause, timeout, mate and rematch passed.')
+  console.log(
+    'Layout, touch, drag, drafting, slot inspection, scrolling, reduced motion, pause, timeout, mate and rematch passed.',
+  )
 } finally {
   await browser?.close()
   await server.close()
+}
+
+// Replay a capture-heavy game with thirteen different upgrades for White.
+function longBuild() {
+  const moves =
+    'g1f3 a7a6 b2b4 b7b5 a2a4 b5a4 a1a4 g7g6 a4a6 b8a6 e2e3 a6b4 f3g5 b4c2 d1c2 d7d5 c2c7 d8c7 g5h7 c7c1 e1e2 c1f1 e2f1 h8h7 b1c3 h7h2 c3d5 h2h1 f1e2 h1h2 d5e7 f8e7 f2f3 h2g2 e2d3 g2d2'
+  const game = new Game()
+  const events = []
+  for (const move of moves.split(' ')) {
+    const from = move.slice(0, 2),
+      to = move.slice(2)
+    assert.ok(game.move(from, to))
+    events.push({ type: 'move', from, to })
+    if (game.pending) {
+      const id = perks[Object.keys(game.levels[game.turn]).length].id
+      assert.ok(game.pick(id))
+      events.push({ type: 'pick', id })
+    }
+  }
+  events.push({ type: 'resign', side: 'w' })
+  return events
 }

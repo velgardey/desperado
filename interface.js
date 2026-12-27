@@ -28,21 +28,37 @@ tip.hidden = true
 document.body.append(tip)
 let source
 export function hideTip() {
+  if (!source) return
+  document.querySelectorAll('.inspected').forEach((cell) => cell.classList.remove('inspected'))
+  source.removeAttribute('aria-describedby')
   tip.hidden = true
   source = null
 }
-function reveal(button, p, level) {
+function reveal(button, p, level, inspect) {
+  hideTip()
+  const info = inspect(p)
   source = button
+  button.setAttribute('aria-describedby', tip.id)
   tip.style.setProperty('--tint', color(p.id))
-  tip.innerHTML = `${emblem(p.id)}<div><strong>${p.name} · Lv. ${level}</strong><span>${p.description} ${p.upgrade}</span></div>`
+  tip.innerHTML = `${emblem(p.id)}<div><strong>${p.name} · Lv. ${level}</strong><span>${p.description} ${p.upgrade}</span>${info ? `<small>${info}</small>` : ''}</div>`
   tip.hidden = false
   const rect = button.getBoundingClientRect()
-  tip.style.left =
-    Math.max(
-      8,
-      Math.min(innerWidth - tip.offsetWidth - 8, rect.left + rect.width / 2 - tip.offsetWidth / 2),
-    ) + 'px'
-  tip.style.top = (rect.top > innerHeight / 2 ? rect.top - tip.offsetHeight - 9 : rect.bottom + 9) + 'px'
+  const board = document.querySelector('#board').getBoundingClientRect()
+  const aside = innerWidth - board.right >= tip.offsetWidth + 28
+  tip.style.left = aside
+    ? board.right + 20 + 'px'
+    : Math.max(
+        8,
+        Math.min(innerWidth - tip.offsetWidth - 8, rect.left + rect.width / 2 - tip.offsetWidth / 2),
+      ) + 'px'
+  const above = rect.top - tip.offsetHeight - 9
+  const below = rect.bottom + 9
+  const limit = innerHeight - 6 - tip.offsetHeight
+  // On phones keep the back ranks visible as you inspect their powers.
+  let top = rect.top > innerHeight / 2 ? above : below
+  if (!aside && rect.bottom <= board.top) top = above >= 6 ? above : board.bottom + 8
+  if (!aside && rect.top >= board.bottom) top = below <= limit ? below : board.top - tip.offsetHeight - 8
+  tip.style.top = Math.max(6, Math.min(limit, top)) + 'px'
 }
 document.addEventListener(
   'pointerdown',
@@ -52,41 +68,122 @@ document.addEventListener(
   true,
 )
 window.addEventListener('resize', hideTip)
-window.addEventListener('scroll', hideTip, true)
+window.addEventListener(
+  'scroll',
+  (e) => {
+    if (source && e.target === source.parentElement && source.matches(':focus-visible')) {
+      const rect = source.getBoundingClientRect()
+      const box = e.target.getBoundingClientRect()
+      if (rect.left >= box.left && rect.right <= box.right) return
+    }
+    hideTip()
+  },
+  true,
+)
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') hideTip()
 })
 
-export function slots(el, levels) {
-  el.replaceChildren()
+// Keep the scroll position when a move leaves the inventory unchanged.
+export function inventory(root, player, inspect) {
+  root.innerHTML = `<button class="page-back" aria-label="Previous ${player} powers" hidden>${icon('right')}</button>
+    <div class="slots" role="group" aria-label="${player} power slots"></div>
+    <button class="page-next" aria-label="Next ${player} powers" hidden>${icon('right')}</button>`
+  const el = root.querySelector('.slots')
+  const back = root.firstElementChild
+  const next = root.lastElementChild
+  let previous,
+    count = 0
+  function edges() {
+    back.disabled = el.scrollLeft <= 1
+    next.disabled = el.scrollLeft + el.clientWidth >= el.scrollWidth - 1
+  }
+  function layout() {
+    if (!root.clientWidth || !el.firstElementChild) return
+    const style = getComputedStyle(el)
+    const gap = parseFloat(style.columnGap)
+    const width = el.firstElementChild.getBoundingClientRect().width
+    const space = root.clientWidth - 2 * parseFloat(style.paddingLeft)
+    const capacity = Math.max(1, Math.floor((space + gap) / (width + gap)))
+    back.hidden = next.hidden = count <= capacity
+    const total = Math.max(count, capacity)
+    while (el.childElementCount > total) el.lastElementChild.remove()
+    while (el.childElementCount < total) vacant()
+    edges()
+  }
+  function vacant() {
+    el.insertAdjacentHTML(
+      'beforeend',
+      '<span aria-hidden="true" class="slot vacant">' + icon('bolt') + '</span>',
+    )
+  }
+  function page(direction) {
+    el.scrollBy({
+      left: direction * Math.max(1, el.clientWidth - el.firstElementChild.offsetWidth),
+      behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'instant' : 'smooth',
+    })
+  }
+  back.onclick = () => page(-1)
+  next.onclick = () => page(1)
+  el.onscroll = edges
+  el.onkeydown = (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+    e.preventDefault()
+    const target = e.key === 'ArrowLeft' ? e.target.previousElementSibling : e.target.nextElementSibling
+    if (!target?.matches('button')) return
+    target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    target.focus({ preventScroll: true })
+  }
+  root.addEventListener(
+    'wheel',
+    (e) => {
+      // Leave horizontal trackpad gestures and browser zoom native.
+      if (back.hidden || e.ctrlKey || e.shiftKey || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return
+      if (e.deltaY < 0 ? back.disabled : next.disabled) return
+      e.preventDefault()
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? el.clientWidth : 1
+      el.scrollLeft += e.deltaY * unit
+    },
+    { passive: false },
+  )
+  new ResizeObserver(layout).observe(root)
+  return (levels) => {
+    const key = JSON.stringify(levels)
+    if (key === previous) return
+    previous = key
+    el.replaceChildren()
+    fillSlots(el, levels, inspect)
+    count = el.childElementCount
+    if (!count) vacant()
+    el.scrollLeft = 0
+    layout()
+  }
+}
+
+function fillSlots(el, levels, inspect) {
   for (const [id, level] of Object.entries(levels).reverse()) {
     const p = power(id)
     const btn = document.createElement('button')
     btn.className = 'slot'
     btn.style.setProperty('--tint', color(id))
     btn.ariaLabel = p.name + ' level ' + level
-    btn.setAttribute('aria-describedby', tip.id)
     btn.innerHTML = emblem(id) + '<b>' + level + '</b>'
     btn.onpointerenter = (e) => {
-      if (e.pointerType === 'mouse') reveal(btn, p, level)
+      if (e.pointerType === 'mouse') reveal(btn, p, level, inspect)
     }
     btn.onpointerleave = (e) => {
       if (e.pointerType === 'mouse') hideTip()
     }
     btn.onfocus = () => {
-      if (btn.matches(':focus-visible')) reveal(btn, p, level)
+      if (btn.matches(':focus-visible')) reveal(btn, p, level, inspect)
     }
     btn.onblur = hideTip
     btn.onclick = (e) => {
       if (e.pointerType === 'touch' && source === btn) hideTip()
-      else reveal(btn, p, level)
+      else reveal(btn, p, level, inspect)
     }
     el.append(btn)
   }
-  for (let i = el.childElementCount; i < 5; i++) {
-    el.insertAdjacentHTML('beforeend', '<span class="slot vacant">' + icon('bolt') + '</span>')
-  }
-  el.scrollLeft = 0
 }
 
 export function offerCards(game, offer) {
