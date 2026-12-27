@@ -1,5 +1,7 @@
 import { perks } from './engine.js'
-import { cast, color, emblem } from './effects.js'
+import { icon } from './art.js'
+import { showPreview, flipPreview } from './preview.js'
+import { color, emblem } from './effects.js'
 
 export const power = (id) => perks.find((p) => p.id === id)
 export const filters = () =>
@@ -16,6 +18,7 @@ export function library(root, detail) {
           `<button class="power" data-perk="${p.id}" data-field="${!!p.field}" style="--tint:${color(p.id)}">
       <span class="artwell">${emblem(p.id)}</span><span class="category">${p.field ? 'Field effect' : 'Power-up'}</span>
       <strong>${p.name}</strong><small>${p.description}</small>
+      <span class="demo-label">${icon('play')} Preview</span>
     </button>`,
       )
       .join('') +
@@ -25,16 +28,24 @@ export function library(root, detail) {
     (btn) =>
       (btn.onclick = () => {
         const p = power(btn.dataset.perk)
-        detail(
-          p.name,
-          `<button class="preview" aria-label="Play effect">${emblem(p.id)}</button>
-      <p>${p.description}</p><p>${p.upgrade || ''} Max level ${p.max}.</p><h3>Combo tip</h3><p>${p.combo}</p>
-      <button class="small replay">Play effect</button>`,
-        )
-        const preview = document.querySelector('#panel .preview')
-        preview.onclick = () => cast(preview, p.id)
-        document.querySelector('.replay').onclick = preview.onclick
-        preview.click()
+        const panel = document.querySelector('#panel')
+        flipPreview(btn, panel, () => {
+          detail(
+            p.name,
+            `<div class="demo"></div>
+          <p>${p.description}</p><p>${p.upgrade} Max level ${p.max}.</p>
+          <h3>Combo tip</h3><p>${p.combo}</p>`,
+          )
+          showPreview(panel.querySelector('.demo'), p)
+          function close(e) {
+            e.preventDefault()
+            e.stopPropagation()
+            flipPreview(btn, panel, () => panel.close(), true)
+          }
+          panel.querySelector('button.close').onclick = close
+          panel.addEventListener('cancel', close)
+          panel.addEventListener('close', () => panel.removeEventListener('cancel', close), { once: true })
+        })
       }),
   )
 }
@@ -44,9 +55,10 @@ function filterCards(root) {
     const filter = root.querySelector('.filters .on').dataset.filter
     const query = search.value.trim().toLowerCase()
     for (const item of root.querySelectorAll('[data-field]')) {
+      const { name, description } = power(item.dataset.perk)
       item.hidden =
         (filter !== 'all' && (item.dataset.field === 'true') !== (filter === 'fields')) ||
-        !item.textContent.toLowerCase().includes(query)
+        !`${name} ${description}`.toLowerCase().includes(query)
     }
     root.querySelector('.no-match').hidden = !!root.querySelector('.power:not([hidden])')
   }

@@ -198,15 +198,18 @@ export function offerCards(game, offer) {
         : needsEscape
           ? 'Mate if picked'
           : ''
-      return `<button class="offer" data-id="${id}" data-field="${p.field}" style="--i:${index}">
+      return `<div class="offer-frame" style="--i:${index}">
+      <button class="offer" data-id="${id}" data-field="${p.field}" aria-label="Pick ${p.name} level ${level}" aria-describedby="details-${id}">
         <span class="vignette">${emblem(id)}</span>
-        <span class="details">
+        <span class="details" id="details-${id}">
           <span class="kind">${p.field ? 'Field' : 'Power'} <i></i> Lv. ${level}</span>
           <strong>${p.name}</strong>
           <span>${p.description}</span><small>${p.upgrade}</small>
           ${hint ? `<b class="${added ? 'adds' : 'danger'}">${hint}</b>` : ''}
         </span>
-      </button>`
+      </button>
+      <button class="demo-open" data-preview="${id}" aria-label="Preview ${p.name}">${icon('play')} Preview</button>
+      </div>`
     })
     .join('')
 }

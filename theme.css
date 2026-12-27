@@ -489,9 +489,15 @@ dialog .switch {
   grid-template-columns: repeat(3, 1fr);
   gap: 16px;
 }
-.offer {
+.offer-frame {
   --accent: #ffbf54;
   --position: 0%;
+  position: relative;
+  display: grid;
+  min-width: 0;
+  animation: deal 0.36s calc(0.08s * var(--i)) both;
+}
+.offer {
   position: relative;
   display: flex;
   flex-direction: column;
@@ -509,13 +515,12 @@ dialog .switch {
   transition:
     translate 0.18s,
     box-shadow 0.2s;
-  animation: deal 0.36s calc(0.08s * var(--i)) both;
 }
-.offer:nth-child(2) {
+.offer-frame:nth-child(2) {
   --accent: #c09aff;
   --position: 50%;
 }
-.offer:nth-child(3) {
+.offer-frame:nth-child(3) {
   --accent: #68e6cd;
   --position: 100%;
 }
@@ -531,7 +536,8 @@ dialog .switch {
 .vignette {
   display: grid;
   place-items: center;
-  min-height: 145px;
+  min-height: 168px;
+  padding-bottom: 40px;
   width: 100%;
 }
 .vignette .emblem {
@@ -758,7 +764,7 @@ dialog.draft .view-board {
   .waiting .relic,
   .guild .relic,
   .vignette .emblem,
-  .offer,
+  .offer-frame,
   .power:hover .emblem {
     transition: none;
     animation: none;

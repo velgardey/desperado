@@ -79,6 +79,16 @@ try {
   const choices = await draftIds()
   assert.deepEqual(await b.page.evaluate(() => window.captureOrder), ['capture', 'draft'])
   assert.equal(new Set(choices).size, 3)
+  await b.el('.draft .demo-open').first().tap()
+  await b.el('.demo-back').waitFor()
+  await b.page.waitForFunction(() => !document.documentElement.dataset.cardTurn)
+  const time = await b.el('.draft .fuse').getAttribute('aria-valuenow')
+  await b.page.waitForFunction(
+    (t) => Number(document.querySelector('.draft .fuse').getAttribute('aria-valuenow')) < Number(t),
+    time,
+  )
+  await b.tap('.demo-back')
+  assert.deepEqual(await draftIds(), choices)
   await b.page.reload()
   await b.action('resume')
   assert.deepEqual(await draftIds(), choices)
@@ -160,12 +170,28 @@ try {
   await a.tap('[data-filter="all"]')
   for (const btn of await a.el('.power').all()) {
     await btn.tap()
-    assert.equal(await a.el('#panel .cast').count(), 1)
+    await a.el('#panel .demo-piece').waitFor()
+    await a.page.waitForFunction(() => !document.documentElement.dataset.cardTurn)
+    const id = await btn.getAttribute('data-perk')
+    assert.equal(await a.el('#panel .demo-piece').count(), 1)
+    assert.equal(
+      (await a.el('#panel .demo-board .affected').count()) > 0,
+      (await btn.getAttribute('data-field')) === 'true',
+    )
+    if (id === 'moon') {
+      assert.match(await a.el('.demo-copy').innerText(), /d6 → d5/)
+      await a.tap('[data-level="3"]')
+      assert.match(await a.el('.demo-copy').innerText(), /d6 → d3/)
+      await a.tap('.demo-icon')
+      assert.equal(await a.el('#panel .cast').count(), 1)
+    }
     await a.tap('#panel button.close')
+    await a.el('#panel').waitFor({ state: 'hidden' })
+    await a.page.waitForFunction(() => !document.documentElement.dataset.cardTurn)
   }
   assert.deepEqual(errors, [])
   console.log(
-    'Two accounts, friends, invite, online draft, reconnect, saved choices, resignation, login, replay and 15 effects passed.',
+    'Two accounts, friends, invite, online draft, reconnect, saved choices, resignation, login, replay and all 15 previews passed.',
   )
 } catch (error) {
   for (const context of browser.contexts())

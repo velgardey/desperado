@@ -53,6 +53,23 @@ try {
   const choices = await offered()
   assert.equal(choices.length, 3)
   assert.equal(new Set(choices).size, 3)
+  for (const id of choices) {
+    const trigger = $('.demo-open[data-preview="' + id + '"]')
+    await trigger.tap()
+    await $('.draft .demo-board').waitFor()
+    await page.waitForFunction(() => !document.documentElement.dataset.cardTurn)
+    assert.equal(await $('.draft .demo-board span').count(), 64)
+    assert.equal(await $('.draft .offer:visible').count(), 0)
+    assert.equal(await $('.demo-board .rank').first().innerText(), '1')
+    await $('.demo-replay').tap()
+    assert.equal(await $('.demo-piece').evaluate((el) => el.getAnimations().length), 1)
+    if (id === choices[0]) await page.keyboard.press('Escape')
+    else await $('.demo-back').tap()
+    await trigger.waitFor()
+    await page.waitForFunction(() => !document.documentElement.dataset.cardTurn)
+    assert.deepEqual(await offered(), choices)
+    assert.equal(await $('#b .slot:not(.vacant)').count(), 0)
+  }
   await $('.view-board').tap()
   await $('#controls .primary').tap()
   assert.deepEqual(await offered(), choices)
@@ -105,6 +122,11 @@ try {
   await moves('e2', 'e4', 'a7', 'a6', 'e4', 'e5', 'd7', 'd5', 'e5', 'd6')
   assert.equal(await $('.capture').count(), 0)
   assert.equal(await $('.draft[open] .offer').count(), 3)
+  await $('.demo-open').first().tap()
+  assert.equal(await $('.demo-piece').evaluate((el) => el.getAnimations().length), 0)
+  assert.equal(await $('.demo-board .destination').count(), 1)
+  await $('#match button.close').tap()
+  assert.equal(await $('.draft[open] .offer:visible').count(), 3)
   await page.evaluate(
     (events) =>
       localStorage.setItem(

@@ -1,6 +1,7 @@
 import './style.css'
 import './lobby.css'
 import './theme.css'
+import './preview.css'
 import { relic } from './interface.js'
 import { icon, sprites } from './art.js'
 import { library } from './library.js'
@@ -233,7 +234,7 @@ function draw() {
   if (view === 'powers') {
     page(
       'Power-ups',
-      '<p>Choose one of three upgrades after a capture. Tap a card for combo tips.</p><div id="library"></div>',
+      '<p>Choose one of three upgrades after a capture. Tap a card to preview its moves and combos.</p><div id="library"></div>',
     )
     library($('#library'), modal)
   }

@@ -17,6 +17,8 @@ Checkmate wins. Castling, promotion, en passant, stalemate and automatic draw ru
 
 After a capture, the player who lost a piece chooses one of three random upgrades. Each offer mixes piece powers and fields when possible. The cards show how many extra legal moves each pick unlocks now. Picks stay active for that side. An effect stops appearing at level three.
 
+Use **Preview** on a card to watch an example at the offered level. Select **Back to choices** or press Escape to return without picking. The online timer continues during a preview. In **Power-ups**, change the level to compare moves. Select **Replay** to watch again.
+
 The captured piece breaks apart before the choices appear. Enable reduced motion in your system settings to skip this animation. Select **View board** to check the position. Reopen the same cards with **Pick power-up**. Local play pauses during a pick. Online, the server saves the offer and selects the first card after 45 seconds. Reconnecting keeps the same cards and deadline.
 
 Hover, focus or tap a slot to read its effect and level. The board highlights matching pieces or field squares. View the field status to see if you hold its time bonus. Each player can collect all 15 effects. The row expands on desktop. Use the mouse wheel, arrow buttons or a swipe to see more slots. Select the power count for the full list and combo tips. Search the Power-ups page by name or piece. In a replay, use the left and right arrow keys to step through events. The browser saves your sound setting.

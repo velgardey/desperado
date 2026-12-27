@@ -1,5 +1,6 @@
 import { cast, color, emblem, travel } from './effects.js'
 import { power } from './library.js'
+import { showPreview, flipPreview } from './preview.js'
 import { rollOffer, legacyOffer } from './draft.js'
 import { meter, paintMeter, inventory, hideTip, offerCards, relic } from './interface.js'
 import { Game, perks } from './engine.js'
@@ -372,6 +373,8 @@ board.onclick = (e) => {
 }
 
 function resume() {
+  const back = dialog.querySelector('.demo-back')
+  if (back) return back.click()
   dialog.close()
   if (!online && !replay && started && !game.result && !game.pending && !deadline)
     deadline = Date.now() + remaining
@@ -410,8 +413,8 @@ function draft() {
     online ? 'Your pick' : names[game.turn] + ' picks',
     `<p>${online ? 'Pick one. When time runs out, you get the first card.' : 'Choose one upgrade. The clock is paused.'}</p>
     ${online ? meter('Choice time') : ''}
-    <div class="choices">${offerCards(game, offer)}</div>
-    <button class="small view-board">${icon('playroom')} View board</button>`,
+    <div class="draft-options"><div class="choices">${offerCards(game, offer)}</div>
+    <button class="small view-board">${icon('playroom')} View board</button></div>`,
   )
   dialog.className = 'draft'
   if (online) paintClock()
@@ -430,6 +433,50 @@ function draft() {
       }),
   )
   dialog.querySelector('.view-board').onclick = resume
+  for (const button of dialog.querySelectorAll('.demo-open')) {
+    button.onclick = () => {
+      const id = button.dataset.preview
+      const options = dialog.querySelector('.draft-options')
+      const title = dialog.querySelector('#title')
+      const instructions = dialog.querySelector('p')
+      const prompt = instructions.textContent
+      const previous = title.textContent
+      const scroll = dialog.scrollTop
+      const demo = document.createElement('div')
+      demo.className = 'demo'
+      const card = button.closest('.offer-frame')
+      flipPreview(card, dialog, () => {
+        options.hidden = true
+        options.classList.add('returned')
+        title.textContent = 'Preview'
+        instructions.textContent = online
+          ? 'Example move. The choice timer is running.'
+          : 'Example move. The clock is paused.'
+        dialog.append(demo)
+        showPreview(demo, power(id), {
+          side: game.turn,
+          level: (game.levels[game.turn][id] || 0) + 1,
+          back() {
+            flipPreview(
+              card,
+              dialog,
+              () => {
+                demo.remove()
+                options.hidden = false
+                title.textContent = previous
+                instructions.textContent = prompt
+                dialog.scrollTop = scroll
+                button.focus({ preventScroll: true })
+              },
+              true,
+            )
+          },
+        })
+        dialog.scrollTop = 0
+        demo.querySelector('.demo-back').focus({ preventScroll: true })
+      })
+    }
+  }
 }
 export function guide(player) {
   if (player) return popup(names[player] + ' powers', cards(player))
