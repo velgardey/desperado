@@ -182,6 +182,7 @@ try {
       assert.match(await a.el('.demo-copy').innerText(), /d6 → d5/)
       await a.tap('[data-level="3"]')
       assert.match(await a.el('.demo-copy').innerText(), /d6 → d3/)
+      assert.match(await a.el('.demo-rule').innerText(), /up to 3 squares.*6s/)
       await a.tap('.demo-icon')
       assert.equal(await a.el('#panel .cast').count(), 1)
     }

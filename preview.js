@@ -1,4 +1,5 @@
 import { example } from './examples.js'
+import { levelText } from './powers.js'
 import { icon, sprites } from './art.js'
 import { cast, color, emblem } from './effects.js'
 
@@ -24,7 +25,7 @@ function draw(root, demo, side) {
       if (s === to) classes.push('destination')
       const other = extras.find((e) => e.square === s)
       return `<span class="${classes.join(' ')}">
-      ${other ? `<img alt="" src="${sprites[side + other.piece]}">` : ''}
+      ${other ? `<img alt="" src="${sprites[(other.color || side) + other.piece]}">` : ''}
       ${!i ? `<small class="rank">${rank}</small>` : ''}
       ${j === 7 ? `<small class="file">${file}</small>` : ''}
     </span>`
@@ -35,8 +36,9 @@ function draw(root, demo, side) {
   const lift = jump ? 2 : 0
   // Bend the path around the intervening piece, including on vertical jumps.
   const length = Math.hypot(dx, dy)
-  const bendX = dx ? (Math.sign(dx) * dy * lift) / length : lift
-  const bendY = (-Math.abs(dx) * lift) / length
+  // Bend inward for jumps along the top or right edge.
+  const bendX = dx ? (Math.sign(dx) * dy * lift) / length : x === 7 ? -lift : lift
+  const bendY = ((y === 0 && !dy ? 1 : -1) * Math.abs(dx) * lift) / length
   const path = `M${x + 0.5} ${y + 0.5} Q${(x + u + 1) / 2 + bendX} ${(y + v + 1) / 2 + bendY} ${u + 0.5} ${v + 0.5}`
   const image = sprites[side + piece]
   root.innerHTML =
@@ -74,8 +76,8 @@ function draw(root, demo, side) {
   }
 }
 
-// Examples never use the live game or submit a pick.
-export function showPreview(root, perk, { side = 'w', level = 1, back } = {}) {
+// The preview renders a snapshot and cannot submit a pick.
+export function showPreview(root, perk, { side = 'w', level = 1, live, back } = {}) {
   root.style.setProperty('--tint', color(perk.id))
   root.innerHTML = `
     <div class="demo-top">
@@ -95,13 +97,15 @@ export function showPreview(root, perk, { side = 'w', level = 1, back } = {}) {
           <button class="demo-replay">${icon('play')} Replay</button>
         </div>
       </div>
-    </div>`
+    </div>${back ? '' : '<p class="demo-rule"></p>'}`
   const badge = root.querySelector('.demo-icon')
   badge.onclick = () => cast(badge, perk.id)
   const levels = root.querySelectorAll('[data-level]')
   const replay = root.querySelector('.demo-replay')
   function play(n) {
-    const demo = example(perk.id, n, side)
+    const demo = live || example(perk.id, n, side)
+    if (!back) root.querySelector('.demo-rule').textContent = levelText(perk, n)
+    root.classList.toggle('live-example', !!live)
     for (const btn of levels) btn.setAttribute('aria-pressed', Number(btn.dataset.level) === n)
     root.querySelector('.demo-copy').innerHTML =
       `<strong>${pieces[demo.piece]} · ${demo.from} → ${demo.to}</strong><span>${demo.caption}</span>`

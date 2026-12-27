@@ -1,9 +1,9 @@
-import { perks } from './engine.js'
+import { perks, perkById } from './powers.js'
 import { icon } from './art.js'
 import { showPreview, flipPreview } from './preview.js'
 import { color, emblem } from './effects.js'
 
-export const power = (id) => perks.find((p) => p.id === id)
+export const power = (id) => perkById.get(id)
 export const filters = () =>
   '<div class="filters"><button data-filter="all" class="on">All</button><button data-filter="powers">Power-ups</button><button data-filter="fields">Fields</button></div>'
 export function library(root, detail) {
@@ -33,7 +33,7 @@ export function library(root, detail) {
           detail(
             p.name,
             `<div class="demo"></div>
-          <p>${p.description}</p><p>${p.upgrade} Max level ${p.max}.</p>
+          <p>${p.upgrade} Max level ${p.max}.</p>
           <h3>Combo tip</h3><p>${p.combo}</p>`,
           )
           showPreview(panel.querySelector('.demo'), p)

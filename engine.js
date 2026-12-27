@@ -1,5 +1,5 @@
 import { Chess } from 'chess.js'
-import { center, fieldSquares, perks, targets } from './powers.js'
+import { center, fieldSquares, perks, targets, turnCap } from './powers.js'
 
 export { perks }
 
@@ -40,15 +40,15 @@ export class Game {
     return [...fieldSquares(id, side, this.levels[side][id])]
   }
 
-  secondsFor(side) {
+  secondsFor(side, levels = this.levels[side]) {
     let seconds = 30
-    for (const { id, field } of perks) {
-      const level = this.levels[side][id]
+    for (const { id, field, seconds: bonus } of perks) {
+      const level = levels[id]
       if (!level) continue
       if (field && !fieldSquares(id, side, level).some(s => this.chess.get(s)?.color === side)) continue
-      seconds += level * (id === 'zone' ? 4 : 2)
+      seconds += level * bonus
     }
-    return Math.min(60, seconds)
+    return Math.min(turnCap, seconds)
   }
 
   #specialMoves(from, levels = this.levels[this.turn], ordinary = []) {
@@ -119,16 +119,28 @@ export class Game {
       const before = this.#specialMoves(square, levels, standard)
       return {square, standard, before: new Set(before.map(m => m.to))}
     })
-    const needsEscape = this.chess.isCheck() && !ordinary.length && options.every(p => !p.before.size)
-    return perks.filter(p => this.canPick(p.id)).map(({id}) => {
-      const after = { ...levels, [id]: (levels[id] || 0) + 1 }
-      let added = 0
+    const trapped = !ordinary.length && options.every(p => !p.before.size)
+    const needsEscape = trapped && this.chess.isCheck()
+    const seconds = this.seconds
+    const lowMaterial = this.chess.isInsufficientMaterial()
+    return perks.filter(p => this.canPick(p.id)).map(({id, piece, rule}) => {
+      const level = (levels[id] || 0) + 1
+      const after = { ...levels, [id]: level }
+      const moves = []
       for (const {square, standard, before} of options) {
         for (const move of this.#specialMoves(square, after, standard)) {
-          if (!before.has(move.to)) added++
+          if (!before.has(move.to)) moves.push({ from: square, to: move.to, perk: move.perk })
         }
       }
-      return { id, added, needsEscape }
+      const outcome = trapped && !moves.length ? (needsEscape ? 'mate' : 'stalemate')
+        : lowMaterial && this.#deadMaterial(false, after) ? 'material' : null
+      // A move that leaves a dead position is never playable after the pick.
+      if (outcome) moves.length = 0
+      const secondsAfter = this.secondsFor(this.turn, after)
+      const secondsAdded = secondsAfter - seconds
+      const missing = !!piece && !pieces.some(p => p.type === piece)
+      const timeOnly = level > 1 && !rule && id !== 'warp'
+      return { id, level, added: moves.length, moves, needsEscape, outcome, secondsAfter, secondsAdded, missing, timeOnly }
     })
   }
 
@@ -163,17 +175,22 @@ export class Game {
 
   #checkPosition(capture = false) {
     this.#checkForMate(capture)
-    if (this.result || !this.chess.isInsufficientMaterial()) return
+    if (!this.result && this.chess.isInsufficientMaterial() && this.#deadMaterial(capture)) {
+      this.result = 'Draw by insufficient material'
+    }
+  }
+
+  #deadMaterial(capture, own = this.levels[this.turn]) {
     // Two or more same-color bishops can still mate if a bishop can
     // change square color. Resolve a potential color-changing pick first.
     const bishops = this.chess.board().flat().filter(piece => piece?.type === 'b')
     const canSwitch = ({ color }) => {
       const drafting = capture && color === this.turn
+      const levels = color === this.turn ? own : this.levels[color]
       return ['force', 'ice', 'castle', 'warp'].some(id =>
-        this.levels[color][id] || (drafting && this.canPick(id)))
+        levels[id] || (drafting && this.canPick(id)))
     }
-    if (bishops.length >= 2 && bishops.some(canSwitch)) return
-    this.result = 'Draw by insufficient material'
+    return bishops.length < 2 || !bishops.some(canSwitch)
   }
 
   #finishTurn(capture = false) {

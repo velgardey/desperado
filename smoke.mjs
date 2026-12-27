@@ -55,10 +55,13 @@ try {
   assert.equal(new Set(choices).size, 3)
   for (const id of choices) {
     const trigger = $('.demo-open[data-preview="' + id + '"]')
+    const active = await trigger.evaluate((btn) => !!btn.parentElement.querySelector('.adds'))
     await trigger.tap()
     await $('.draft .demo-board').waitFor()
     await page.waitForFunction(() => !document.documentElement.dataset.cardTurn)
     assert.equal(await $('.draft .demo-board span').count(), 64)
+    assert.equal(await $('.draft .live-example').count(), Number(active))
+    if (active) assert.equal(await $('.draft .demo-board span img').count(), 30)
     assert.equal(await $('.draft .offer:visible').count(), 0)
     assert.equal(await $('.demo-board .rank').first().innerText(), '1')
     await $('.demo-replay').tap()

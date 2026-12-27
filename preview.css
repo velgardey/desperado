@@ -341,3 +341,18 @@
     transform: perspective(1100px) rotateY(0);
   }
 }
+
+/* Keep the moving piece and its path legible on a crowded position. */
+.live-example .demo-board span img {
+  opacity: 0.72;
+}
+.live-example .demo-board svg {
+  z-index: 1;
+}
+.details b.setup {
+  color: #dccdf4;
+}
+#panel:has(.demo) p.demo-rule {
+  margin: 12px auto 0;
+  color: var(--gold);
+}

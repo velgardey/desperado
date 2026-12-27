@@ -1,4 +1,4 @@
-import { fieldSquares } from './powers.js'
+import { fieldSquares, distance, perkById, perks } from './powers.js'
 
 export function example(id, level = 1, side = 'w') {
   const distance = ['one square', 'two squares', 'three squares'][level - 1]
@@ -96,4 +96,46 @@ export function example(id, level = 1, side = 'w') {
         `The pawn advances ${distance} diagonally without capturing.`,
       )
   }
+}
+
+// Prefer a move that demonstrates a combination, then the longest new move.
+// The candidate list already excludes captures, blocked paths and exposed kings.
+export function boardExample(game, option) {
+  if (!option.moves.length || option.outcome) return null
+  const side = game.turn
+  const levels = { ...game.levels[side], [option.id]: option.level }
+  const fields = perks.filter((p) => p.field && levels[p.id])
+  const squares = (id) => fieldSquares(id, side, levels[id])
+  function describe(move) {
+    const { from, to, perk } = move
+    const power = perkById.get(perk)
+    const length = Math.max(Math.abs(from.charCodeAt(0) - to.charCodeAt(0)), Math.abs(from[1] - to[1]))
+    const boost = power.rule ? Math.max(0, length - distance(power.rule, levels[perk])) : 0
+    return { ...move, power, boost, length }
+  }
+  const [move] = option.moves.map(describe).sort((a, b) => b.boost - a.boost || b.length - a.length)
+  const { from, to, power, boost } = move
+  const supports = []
+  if (boost) {
+    const local = fields.find((p) => p.id !== 'zone' && squares(p.id).includes(from))
+    if (!power.field && local) supports.push(local)
+    if (supports.length < boost && levels.zone && game.inCenter(side)) supports.push(perkById.get('zone'))
+  }
+  const field = [...new Set([...squares(power.id), ...supports.flatMap((p) => squares(p.id))])]
+  const extras = game.chess
+    .board()
+    .flat()
+    .filter((p) => p && p.square !== from)
+    .map(({ square, type, color }) => ({ square, piece: type, color }))
+  const mode =
+    power.id === 'warp' ? 'warp' : power.rule?.start === 2 || power.id === 'crown' ? 'jump' : 'slide'
+  const caption = supports.length
+    ? supports.map((p) => p.name).join(' + ') +
+      (supports.length === 1 ? ' extends ' : ' extend ') +
+      power.name +
+      ' by ' +
+      boost +
+      (boost === 1 ? ' square.' : ' squares.')
+    : power.at(levels[power.id])
+  return { from, to, piece: game.chess.get(from).type, mode, extras, field, caption }
 }

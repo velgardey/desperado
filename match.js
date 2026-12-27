@@ -4,6 +4,8 @@ import { showPreview, flipPreview } from './preview.js'
 import { rollOffer, legacyOffer } from './draft.js'
 import { meter, paintMeter, inventory, hideTip, offerCards, relic } from './interface.js'
 import { Game, perks } from './engine.js'
+import { levelText, turnCap } from './powers.js'
+import { boardExample } from './examples.js'
 import { sprites, icon } from './art.js'
 
 const $ = (selector) => document.querySelector(selector)
@@ -66,7 +68,9 @@ function inspect(side, perk) {
   }
   if (perk.field) {
     return affected.some((square) => game.chess.get(square)?.color === side)
-      ? 'Field held · Time bonus active'
+      ? game.secondsFor(side) === turnCap
+        ? 'Field held · Clock at cap'
+        : 'Field held · Time bonus active'
       : 'Field open · No time bonus'
   }
   return affected.length ? '' : 'No matching pieces on the board'
@@ -401,7 +405,7 @@ function cards(player) {
     Object.keys(levels)
       .map((id) => {
         const p = power(id)
-        return `<div class="perk">${emblem(id)}<span><b>${p.name}</b> <em>Lv. ${levels[id]}</em><small>${p.description} ${p.upgrade}</small><small class="hint">${p.combo}</small></span></div>`
+        return `<div class="perk">${emblem(id)}<span><b>${p.name}</b> <em>Lv. ${levels[id]}</em><small>${levelText(p, levels[id])}</small><small class="hint">${p.combo}</small></span></div>`
       })
       .join('') || '<p>Lose a piece to a capture to unlock your first power.</p>'
   )
@@ -409,11 +413,12 @@ function cards(player) {
 function draft() {
   if (capture || !pendingChoice()) return
   const offer = (online?.events || events).at(-1)?.offer || legacyOffer(game)
+  const picks = game.draftOptions()
   popup(
     online ? 'Your pick' : names[game.turn] + ' picks',
     `<p>${online ? 'Pick one. When time runs out, you get the first card.' : 'Choose one upgrade. The clock is paused.'}</p>
     ${online ? meter('Choice time') : ''}
-    <div class="draft-options"><div class="choices">${offerCards(game, offer)}</div>
+    <div class="draft-options"><div class="choices">${offerCards(picks, offer)}</div>
     <button class="small view-board">${icon('playroom')} View board</button></div>`,
   )
   dialog.className = 'draft'
@@ -436,6 +441,8 @@ function draft() {
   for (const button of dialog.querySelectorAll('.demo-open')) {
     button.onclick = () => {
       const id = button.dataset.preview
+      const pick = picks.find((o) => o.id === id)
+      const live = boardExample(game, pick)
       const options = dialog.querySelector('.draft-options')
       const title = dialog.querySelector('#title')
       const instructions = dialog.querySelector('p')
@@ -449,13 +456,13 @@ function draft() {
         options.hidden = true
         options.classList.add('returned')
         title.textContent = 'Preview'
-        instructions.textContent = online
-          ? 'Example move. The choice timer is running.'
-          : 'Example move. The clock is paused.'
+        const context = live ? 'New move on your board.' : 'Example only.'
+        instructions.textContent = context + (online ? ' Timer running.' : ' Clock paused.')
         dialog.append(demo)
         showPreview(demo, power(id), {
           side: game.turn,
-          level: (game.levels[game.turn][id] || 0) + 1,
+          level: pick.level,
+          live,
           back() {
             flipPreview(
               card,
@@ -485,7 +492,7 @@ export function guide(player) {
     `<div class="rule-art">${relic('duel')}</div><p>White moves first. Drag a piece or tap it and a marked square. Checkmate wins.</p>
     <h3>Build your powers</h3><p>Lose a piece to a capture. Choose one of three random upgrades. Online, pick within 45 seconds or get the first card. Tap or hover over a slot to highlight its pieces or field. Swipe, scroll or use the arrows to see more. Select the power count for combo tips. Repeat picks increase levels.</p>
     <p>Colored dots show extra moves. These moves cannot capture. Use them to set up normal attacks. A pawn on its start rank can advance two squares again.</p>
-    <h3>Stack field effects</h3><p>Small marks show your fields. Start on a field for +1 range on scalable piece powers. This bonus applies once per move. Hold Hot Zone for another +1. Range limits still apply.</p>
+    <h3>Stack field effects</h3><p>Small marks show your fields. Start on any field except Hot Zone for +1 range on scalable piece powers. Overlapping fields count once. Hold Hot Zone for +1 on scalable powers and field slides. Slides stop at three squares and jumps at four. Warp Pipes use fixed exits.</p>
     <h3>Beat the clock</h3><p>The bar under your name shows your time. Each turn starts at 30 seconds. Bonuses can raise this to 60. At zero, your lowest-value safe piece explodes. Ties start at your home rank, then file A. You lose the turn. No free pick.</p>
     <p>If no piece is safe or you are in check, timeout loses the match. Online clocks keep running in menus.</p>`,
   )

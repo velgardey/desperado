@@ -15,11 +15,11 @@ Checkmate wins. Castling, promotion, en passant, stalemate and automatic draw ru
 
 ## Rules
 
-After a capture, the player who lost a piece chooses one of three random upgrades. Each offer mixes piece powers and fields when possible. The cards show how many extra legal moves each pick unlocks now. Picks stay active for that side. An effect stops appearing at level three.
+After a capture, the player who lost a piece chooses one of three random upgrades. Offers favor powers for pieces you still have. They mix powers and fields when possible. Each card shows the new legal moves and extra seconds you get this turn. A warning identifies picks that end the game. Picks stay active for that side. An effect stops appearing at level three.
 
-Use **Preview** on a card to watch an example at the offered level. Select **Back to choices** or press Escape to return without picking. The online timer continues during a preview. In **Power-ups**, change the level to compare moves. Select **Replay** to watch again.
+Use **Preview** on a card to see a new legal move on your board. If the pick adds no move now, **Example only** shows a sample position. Both use the offered level. Select **Back to choices** or press Escape to return without picking. The online timer continues during a preview. In **Power-ups**, change the level to compare moves. Select **Replay** to watch again.
 
-The captured piece breaks apart before the choices appear. Enable reduced motion in your system settings to skip this animation. Select **View board** to check the position. Reopen the same cards with **Pick power-up**. Local play pauses during a pick. Online, the server saves the offer and selects the first card after 45 seconds. Reconnecting keeps the same cards and deadline.
+The captured piece breaks apart before the choices appear. Enable reduced motion in your system settings to skip this animation. Select **View board** to check the position. Reopen the same cards with **Pick power-up**. Local play pauses during a pick. Online, the server saves the offer and selects the first card after 45 seconds. If a new offer includes a way to avoid mate or a forced draw, the server puts a safe pick first. Reconnecting keeps the same cards and deadline.
 
 Hover, focus or tap a slot to read its effect and level. The board highlights matching pieces or field squares. View the field status to see if you hold its time bonus. Each player can collect all 15 effects. The row expands on desktop. Use the mouse wheel, arrow buttons or a swipe to see more slots. Select the power count for the full list and combo tips. Search the Power-ups page by name or piece. In a replay, use the left and right arrow keys to step through events. The browser saves your sound setting.
 
@@ -48,7 +48,7 @@ Each power level adds two seconds. Repeats add one square of range to slides and
 | Fort Knox | From your first two ranks, slide bishops and knights forward. |
 | Thunder Road | From a long diagonal, slide pawns and knights diagonally forward. |
 
-Hold a field with any friendly piece for two extra seconds per level, or four for Hot Zone. Field slides start at one square. They gain one square per repeat. Start on an owned field other than Hot Zone for one extra square of range on scalable piece powers. Overlapping local fields grant this bonus once. Hot Zone stacks with that bonus. Range limits still apply.
+Hold a field with any friendly piece for two extra seconds per level, or four for Hot Zone. Hot Zone repeats add time only. Field slides start at one square. They gain one square per repeat. Start on an owned field other than Hot Zone for one extra square of range on scalable piece powers. Overlapping local fields grant this bonus once. Hot Zone stacks with that bonus. The same three-square slide and four-square jump limits apply after all bonuses. Each destination counts once. Normal moves take priority.
 
 For example, hold d4 with Hot Zone and put a pawn on c5 with Ice Age and Moonwalk. If the path is clear, that pawn can retreat to c2. Micro Shift can move it to an open file on a later turn.
 

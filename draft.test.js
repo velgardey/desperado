@@ -15,7 +15,10 @@ test('offers are distinct, varied, useful and mix fields with powers without cha
   const game = opening()
   const fen = game.chess.fen()
   game.levels.b.titan = 3
-  const useful = game.draftOptions().filter(option => option.added).map(option => option.id)
+  const useful = game
+    .draftOptions()
+    .filter(option => option.added)
+    .map(option => option.id)
   const fields = perks.filter(perk => perk.field).map(perk => perk.id)
   const samples = new Set()
   for (const value of [0, 0.25, 0.5, 0.75, 0.999]) {
@@ -51,7 +54,10 @@ test('offers shuffle the slots and shrink if fewer than three upgrades remain', 
   game.levels.b.micro = 3
   assert.deepEqual(rollOffer(game, () => 0).sort(), ['blink', 'wing'])
   game.levels.b.blink = 3
-  assert.deepEqual(rollOffer(game, () => 0), ['wing'])
+  assert.deepEqual(
+    rollOffer(game, () => 0),
+    ['wing'],
+  )
   game.pick('wing')
   assert.deepEqual(rollOffer(game), [])
   assert.deepEqual(legacyOffer(game), [])
@@ -73,9 +79,73 @@ test('every draft includes a legal escape from apparent mate, stalemate or a bis
     assert.ok(rollOffer(game, () => draws.shift()).some(id => escapes.includes(id)))
     for (const value of [0, 0.25, 0.5, 0.75, 0.999]) {
       const offer = rollOffer(game, () => value)
-      assert.ok(offer.some(id => escapes.includes(id)), fen + ' ' + offer)
+      assert.ok(
+        offer.some(id => escapes.includes(id)),
+        fen + ' ' + offer,
+      )
     }
     assert.ok(game.pending)
     assert.deepEqual(game.levels, { w: {}, b: {} })
   }
+})
+
+test('the first card keeps the game alive whenever an upgrade can avert mate or a forced draw', () => {
+  for (const [fen, from, to] of [
+    ['8/8/8/8/8/1k6/1N6/K1B4r b - - 0 1', 'h1', 'c1'],
+    ['k7/7p/1pK4P/1Q6/8/8/8/8 w - - 0 1', 'b5', 'b6'],
+    ['7k/8/8/8/2p5/1b1B4/8/K7 w - - 0 1', 'd3', 'c4'],
+  ]) {
+    for (const value of [0, 0.25, 0.5, 0.999]) {
+      const game = new Game(fen)
+      game.move(from, to)
+      const [first] = rollOffer(game, () => value)
+      assert.ok(game.pick(first))
+      assert.equal(game.result, null, first)
+    }
+    const game = new Game(fen)
+    game.move(from, to)
+    for (const pick of game.draftOptions()) {
+      const trial = new Game(fen)
+      trial.move(from, to)
+      trial.pick(pick.id)
+      const result = { mate: 'checkmate', stalemate: 'stalemate', material: 'insufficient material' }[
+        pick.outcome
+      ]
+      if (result) {
+        assert.ok(trial.result.endsWith(result))
+        assert.equal(pick.added, 0)
+        assert.deepEqual(pick.moves, [])
+      } else assert.equal(trial.result, null)
+    }
+  }
+})
+
+test('draft avoids missing piece types and time-only repeats at the cap', () => {
+  const game = new Game('7k/8/8/8/3P4/8/1N6/1K1R4 w - - 0 1')
+  game.pending = true
+  game.levels.w = { titan: 3, doom: 3, wing: 3, ghost: 3, moon: 2, dash: 1 }
+  assert.equal(game.seconds, 60)
+  for (const value of [0, 0.3, 0.5, 0.8, 0.999]) {
+    const offer = rollOffer(game, () => value)
+    assert.equal(offer.length, 3)
+    assert.ok(
+      offer.every(id => !['force', 'blink', 'crown', 'dash'].includes(id)),
+      offer.join(','),
+    )
+  }
+})
+
+test('a new pipe rank can activate all its levels of time at once, capped at sixty', () => {
+  const game = new Game('7k/8/8/8/8/P7/2N5/3K4 w - - 0 1')
+  game.pending = true
+  game.levels.w = { warp: 1 }
+  const pick = () => game.draftOptions().find(o => o.id === 'warp')
+  assert.equal(pick().secondsAdded, 4)
+  game.levels.w = { warp: 1, moon: 3, micro: 3, ghost: 3, wing: 3, dash: 2 }
+  assert.equal(game.seconds, 58)
+  const option = pick()
+  assert.equal(option.secondsAdded, 2)
+  assert.ok(game.pick(option.id))
+  assert.equal(game.seconds, option.secondsAfter)
+  assert.equal(game.seconds, 60)
 })

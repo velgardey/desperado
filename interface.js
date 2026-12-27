@@ -1,5 +1,6 @@
 import { color, emblem } from './effects.js'
 import { power } from './library.js'
+import { levelText, levelTime, turnCap } from './powers.js'
 import { icon } from './art.js'
 
 const trophies = ['duo', 'scroll', 'key', 'cup', 'duel', 'hourglass']
@@ -40,7 +41,7 @@ function reveal(button, p, level, inspect) {
   source = button
   button.setAttribute('aria-describedby', tip.id)
   tip.style.setProperty('--tint', color(p.id))
-  tip.innerHTML = `${emblem(p.id)}<div><strong>${p.name} · Lv. ${level}</strong><span>${p.description} ${p.upgrade}</span>${info ? `<small>${info}</small>` : ''}</div>`
+  tip.innerHTML = `${emblem(p.id)}<div><strong>${p.name} · Lv. ${level}</strong><span>${levelText(p, level)}</span>${info ? `<small>${info}</small>` : ''}</div>`
   tip.hidden = false
   const rect = button.getBoundingClientRect()
   const board = document.querySelector('#board').getBoundingClientRect()
@@ -186,26 +187,40 @@ function fillSlots(el, levels, inspect) {
   }
 }
 
-export function offerCards(game, offer) {
-  const options = game.draftOptions()
+const endings = {
+  mate: 'Mate if picked',
+  stalemate: 'Draw by stalemate',
+  material: 'Draw by insufficient material',
+}
+
+export function offerCards(options, offer) {
   return offer
     .map((id, index) => {
       const p = power(id)
-      const level = (game.levels[game.turn][id] || 0) + 1
-      const { added, needsEscape } = options.find((o) => o.id === id)
-      const hint = added
-        ? '+' + added + ' move' + (added === 1 ? '' : 's') + ' now'
-        : needsEscape
-          ? 'Mate if picked'
-          : ''
+      const { level, added, outcome, secondsAdded, missing, timeOnly, secondsAfter } = options.find(
+        (o) => o.id === id,
+      )
+      const bonus = secondsAdded
+        ? '+' + secondsAdded + 's this turn'
+        : secondsAfter === turnCap
+          ? 'Clock at cap'
+          : 'Field open'
+      const status = added
+        ? '+' + added + ' move' + (added === 1 ? '' : 's')
+        : missing
+          ? 'No matching piece'
+          : timeOnly
+            ? 'Time only'
+            : 'No new move yet'
+      const hint = endings[outcome] || status + ' · ' + bonus
       return `<div class="offer-frame" style="--i:${index}">
       <button class="offer" data-id="${id}" data-field="${p.field}" aria-label="Pick ${p.name} level ${level}" aria-describedby="details-${id}">
         <span class="vignette">${emblem(id)}</span>
         <span class="details" id="details-${id}">
           <span class="kind">${p.field ? 'Field' : 'Power'} <i></i> Lv. ${level}</span>
           <strong>${p.name}</strong>
-          <span>${p.description}</span><small>${p.upgrade}</small>
-          ${hint ? `<b class="${added ? 'adds' : 'danger'}">${hint}</b>` : ''}
+          <span>${p.at(level)}</span><small>${level === p.max ? 'Max level. ' + levelTime(p, level) : p.upgrade}</small>
+          <b class="${outcome ? 'danger' : added ? 'adds' : 'setup'}">${hint}</b>
         </span>
       </button>
       <button class="demo-open" data-preview="${id}" aria-label="Preview ${p.name}">${icon('play')} Preview</button>
