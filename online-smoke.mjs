@@ -56,7 +56,49 @@ try {
   await a.tap('[data-id="ghost"]')
   await a.move('g1', 'f3')
   await a.page.reload()
+  // A late room load must never replace a local match.
+  const delayed = Promise.withResolvers()
+  const apiGame = /\/api\/game\?code=/
+  await a.page.route(
+    apiGame,
+    async (route) => {
+      const response = await route.fetch()
+      await delayed.promise
+      await route.fulfill({ response })
+    },
+    { times: 1 },
+  )
   await a.action('resume')
+  await a.action('local')
+  await a.tap('[data-square="a2"]')
+  await a.tap('[data-square="a4"]')
+  const received = a.page.waitForResponse(apiGame)
+  delayed.resolve()
+  await received
+  await a.page.waitForFunction(() => !document.querySelector('[data-action="resume"]').disabled)
+  assert.equal(await a.el('[data-square="a4"]').getAttribute('aria-label'), 'a4 White pawn')
+  await a.tap('#home')
+  await a.tap('#panel .cta')
+
+  // Simulate a stale time sample. The next poll must correct the clock.
+  await a.page.route(
+    apiGame,
+    async (route) => {
+      const response = await route.fetch()
+      const data = await response.json()
+      await route.fulfill({ json: { ...data, now: data.now - 6000 } })
+    },
+    { times: 1 },
+  )
+  await a.action('resume')
+  await a.page.getByText('Opponent', { exact: true }).waitFor()
+  const sample = await (await a.page.waitForResponse(apiGame)).json()
+  const limit = Math.ceil((sample.deadline - sample.now) / 1000)
+  await a.page.waitForFunction(
+    (max) => Number(document.querySelector('#b .timer span').textContent.split(':')[1]) <= max,
+    limit,
+    { timeout: 2000 },
+  )
   await b.move('e7', 'e6')
   await a.move('f3', 'f4')
   await b.page.getByText('Your turn', { exact: true }).waitFor()
