@@ -273,7 +273,9 @@ function join(code = '') {
   )
 }
 async function connect(route, body) {
+  const revision = ++epoch
   const { code } = await api(route, body)
+  if (revision !== epoch) return
   await load(code)
 }
 async function load(code) {
@@ -287,9 +289,8 @@ async function load(code) {
 }
 function receive(data) {
   if (room && (room.code !== data.code || room.events.length > data.events.length)) return
-  const changed = !room || room.events.length !== data.events.length || room.b !== data.b
+  if (room && !data.b) return
   room = data
-  if (!changed) return
   if (!data.b) {
     profile()
     lobby.innerHTML = `<article class="waiting">${icon('swords')}<h2>Room ready</h2><p>${data.friend ? 'Waiting for ' + data.friend : 'Share this code with a friend.'}</p>
@@ -377,12 +378,10 @@ async function handle(id, value) {
     await api('cancel', { code: room.code })
     return home()
   }
-  if (id === 'local') {
+  if (id === 'local' || id === 'replay') {
+    ++epoch
     enter()
-    return startLocal(home, saveLocal)
-  }
-  if (id === 'replay') {
-    enter()
+    if (id === 'local') return startLocal(home, saveLocal)
     return showReplay(records()[Number(value)], home)
   }
   if (id in tabs) return navigate(id)

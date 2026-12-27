@@ -462,6 +462,11 @@ function apply(event) {
 }
 
 export function updateRoom(data, user, send, home) {
+  if (online && online.events.length === data.events.length) {
+    // A faster poll can correct network lag without disturbing a move or an open dialog.
+    deadline = Math.min(deadline, Date.now() + data.deadline - data.now)
+    return
+  }
   const first = !online
   if (first) {
     leaveMatch()
