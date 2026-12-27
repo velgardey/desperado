@@ -22,7 +22,13 @@ For manual setup, create a Node **Web Service** from the repository root. Copy t
 - Visit `/healthz`. Expect HTTP 200 and `ok`. The server listens only after schema setup and recovery. Subsequent probes check the process without waking Neon.
 - Register two test accounts in separate browser profiles. Add a friend, accept a challenge and play through a capture. Select an upgrade. Reload and resume the match.
 - Finish the match. Redeploy the service. Sign in again, open History and confirm the replay is available. This checks persistence beyond a single Render instance.
-- Later pushes to `main` trigger a build and deployment. The server recovers absolute deadlines. Time continues during disconnections and deployments. A missed draft takes the first available power.
+- Later pushes to `main` trigger a build and deployment. The server recovers absolute deadlines. Time continues during disconnections and deployments. A missed draft takes the first card of the saved offer.
+
+## Health checks
+
+[Render health check](.github/workflows/render-health.yml) requests `https://blitzbreak.onrender.com/healthz` every five minutes, starting at minute 2 of each hour. A run passes when the service returns `ok`. Use **Actions → Render health check → Run workflow** for a manual check. Update `HEALTH_URL` if the service URL changes.
+
+The schedule requests 288 runs per day. GitHub can delay or skip scheduled runs and can disable them after 60 days without repository activity in public repositories. Check Actions and Render usage limits. These requests can reduce cold starts. They do not guarantee uptime or test database connectivity.
 
 ## Operations
 

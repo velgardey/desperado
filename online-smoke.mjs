@@ -58,10 +58,19 @@ try {
   await a.move('e2', 'e4')
   await b.move('d7', 'd5')
   await a.move('e4', 'd5')
-  await b.tap('[data-filter="fields"]')
-  await b.tap('[data-id="zone"]')
+  async function draftIds() {
+    await b.el('.draft .offer').first().waitFor()
+    assert.equal(await b.el('.draft .fuse').getAttribute('aria-valuemax'), '45')
+    return b.el('.draft .offer').evaluateAll((cards) => cards.map((card) => card.dataset.id))
+  }
+  const choices = await draftIds()
+  assert.equal(new Set(choices).size, 3)
+  await b.page.reload()
+  await b.action('resume')
+  assert.deepEqual(await draftIds(), choices)
+  await b.el('.draft .offer[data-field="true"]').first().tap()
   await b.move('d8', 'd5')
-  await a.tap('[data-id="ghost"]')
+  await a.el('.draft .offer[data-field="false"]').first().tap()
   await a.move('g1', 'f3')
   await a.page.reload()
   // A late room load must never replace a local match.
@@ -103,14 +112,14 @@ try {
   const sample = await (await a.page.waitForResponse(apiGame)).json()
   const limit = Math.ceil((sample.deadline - sample.now) / 1000)
   await a.page.waitForFunction(
-    (max) => Number(document.querySelector('#b .timer span').textContent.split(':')[1]) <= max,
+    (max) => Number(document.querySelector('#b .fuse').getAttribute('aria-valuenow')) <= max,
     limit,
     { timeout: 2000 },
   )
   await b.move('e7', 'e6')
-  await a.move('f3', 'f4')
+  await a.move('f3', 'g5')
   await b.page.getByText('Your turn', { exact: true }).waitFor()
-  assert.equal(await b.el('[data-square="f4"]').getAttribute('aria-label'), 'f4 White knight')
+  assert.equal(await b.el('[data-square="g5"]').getAttribute('aria-label'), 'g5 White knight')
   await b.tap('[aria-label="Match menu"]')
   await b.tap('#match button.small:not(.close)')
   await b.tap('#match .primary')
@@ -122,12 +131,19 @@ try {
   await a.login(false)
   await a.tap('#tabs [data-action="history"]')
   await a.action('replay')
-  await a.tap('[aria-label="Previous move"]')
+  await a.page.keyboard.press('ArrowLeft')
+  assert.doesNotMatch(await a.el('.status').textContent(), /Black resigned/)
   await a.tap('[aria-label="Next move"]')
   assert.match(await a.el('.status').textContent(), /Black resigned/)
   await a.tap('#home')
   await a.tap('#tabs [data-action="powers"]')
   assert.equal(await a.el('.power').count(), 15)
+  await a.el('.search').fill('moonwalk')
+  assert.equal(await a.el('.power:visible').count(), 1)
+  await a.el('.search').fill('')
+  await a.tap('[data-filter="fields"]')
+  assert.equal(await a.el('.power:visible').count(), 5)
+  await a.tap('[data-filter="all"]')
   for (const btn of await a.el('.power').all()) {
     await btn.tap()
     assert.equal(await a.el('#panel .cast').count(), 1)
@@ -135,7 +151,7 @@ try {
   }
   assert.deepEqual(errors, [])
   console.log(
-    'Two accounts, friends, invite, online draft, reconnect, power move, resignation, login, replay and 15 effects passed.',
+    'Two accounts, friends, invite, online draft, reconnect, saved choices, resignation, login, replay and 15 effects passed.',
   )
 } catch (error) {
   for (const context of browser.contexts())

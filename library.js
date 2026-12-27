@@ -6,13 +6,15 @@ export const filters = () =>
   '<div class="filters"><button data-filter="all" class="on">All</button><button data-filter="powers">Power-ups</button><button data-filter="fields">Fields</button></div>'
 export function library(root, detail) {
   root.innerHTML =
+    '<div class="find">' +
     filters() +
+    '<input class="search" aria-label="Find power-ups" type="search" placeholder="Search by power or piece…"></div><p class="no-match" hidden>No matching powers. Try another name or piece.</p>' +
     '<div class="collection">' +
     perks
       .map(
         (p) =>
           `<button class="power" data-perk="${p.id}" data-field="${!!p.field}" style="--tint:${color(p.id)}">
-      ${emblem(p.id)}<span class="category">${p.field ? 'Field effect' : 'Power-up'}</span>
+      <span class="artwell">${emblem(p.id)}</span><span class="category">${p.field ? 'Field effect' : 'Power-up'}</span>
       <strong>${p.name}</strong><small>${p.description}</small>
     </button>`,
       )
@@ -36,16 +38,25 @@ export function library(root, detail) {
       }),
   )
 }
-export function filterCards(root) {
+function filterCards(root) {
+  const search = root.querySelector('.search')
+  function update() {
+    const filter = root.querySelector('.filters .on').dataset.filter
+    const query = search.value.trim().toLowerCase()
+    for (const item of root.querySelectorAll('[data-field]')) {
+      item.hidden =
+        (filter !== 'all' && (item.dataset.field === 'true') !== (filter === 'fields')) ||
+        !item.textContent.toLowerCase().includes(query)
+    }
+    root.querySelector('.no-match').hidden = !!root.querySelector('.power:not([hidden])')
+  }
+  search.oninput = update
   root.querySelectorAll('[data-filter]').forEach(
     (btn) =>
       (btn.onclick = () => {
         root.querySelector('.filters .on').classList.remove('on')
         btn.classList.add('on')
-        const filter = btn.dataset.filter
-        root.querySelectorAll('[data-field]').forEach((item) => {
-          item.hidden = filter !== 'all' && (item.dataset.field === 'true') !== (filter === 'fields')
-        })
+        update()
       }),
   )
 }

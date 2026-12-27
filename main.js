@@ -1,5 +1,7 @@
 import './style.css'
 import './lobby.css'
+import './theme.css'
+import { relic } from './interface.js'
 import { icon, sprites } from './art.js'
 import { library } from './library.js'
 import { startLocal, updateRoom, leaveMatch, notice, showReplay, guide } from './match.js'
@@ -55,7 +57,10 @@ function error(err) {
   else notice(err.message)
 }
 function modal(title, html) {
-  panel.innerHTML = `<div class="line"><h2 id="heading">${title}</h2>${button('close', icon('close'), 'small close')}</div>${html}<div role="alert"></div>`
+  const art = html.includes('<form>')
+    ? relic(title === 'Add friend' ? 'duo' : title === 'Join room' ? 'duel' : 'key')
+    : ''
+  panel.innerHTML = `<div class="line">${art}<h2 id="heading">${title}</h2>${button('close', icon('close'), 'small close')}</div>${html}<div role="alert"></div>`
   panel.querySelector('.close').ariaLabel = 'Close'
   panel.showModal()
   panel.scrollTop = 0
@@ -66,12 +71,14 @@ function form(title, fields, label, submit, footer = '') {
     e.preventDefault()
     const submitter = e.target.querySelector('button')
     submitter.disabled = true
+    submitter.textContent = 'Connecting…'
     try {
       await submit(Object.fromEntries(new FormData(e.target)))
     } catch (err) {
       error(err)
     } finally {
       submitter.disabled = false
+      submitter.textContent = label
     }
   }
 }
@@ -99,7 +106,7 @@ function account() {
   if (!me.user) return auth()
   modal(
     me.user,
-    `<p>${me.friends.length} friends · ${me.history.length} recent online games</p>${small('logout', 'Sign out')}`,
+    `${relic('duo')}<p>${me.friends.length} friends · ${me.history.length} recent online games</p>${small('logout', 'Sign out')}`,
   )
 }
 function profile() {
@@ -116,6 +123,7 @@ function profile() {
       ),
     )
     .join('')
+  $('#tabs .current')?.setAttribute('aria-current', 'page')
 }
 const requests = () => me.invites.length + me.incoming.length
 const records = () => [...me.history, ...localGames].sort((a, b) => b.ended - a.ended)
@@ -148,7 +156,7 @@ function games(all = false) {
               )
             })
             .join('')
-        : `<div class="empty">${icon('history')}<span>No matches yet</span><small>Play a match to see the result here.</small></div>`
+        : `<div class="empty">${relic('scroll')}<span>No matches yet</span><small>Finish a match to unlock its replay.</small></div>`
     }</div>`
   )
 }
@@ -175,7 +183,7 @@ function dashboard() {
     `<article class="hero">
     <div class="eyebrow">${icon('swords')} Online multiplayer</div>
     <h2>Battle <span>Arena</span></h2>
-    <p>Challenge a friend. Stack powers. Take the crown.</p>
+    <p>Challenge a friend to power-up chess.</p>
     <div class="actions">${actions}</div>
     <div class="sparks" aria-hidden="true">${Array.from({ length: 14 }, (_, i) => `<i style="left:${48 + i * 3.6}%;bottom:${(i * 23) % 75}%;animation-delay:-${i * 0.47}s"></i>`).join('')}</div>
   </article>
@@ -186,13 +194,15 @@ function dashboard() {
   <div class="line recent"><h3>${icon('history')}Recent matches</h3>${button('history', 'View all ' + icon('right'))}</div>${games()}`
 }
 function page(title, body) {
-  lobby.innerHTML = `<div class="line heading"><h2>${title}</h2>${button('play', 'Back to play', 'small')}</div>${body}`
+  const picture = { friends: 'duo', history: 'cup', powers: 'duel' }[view]
+  lobby.innerHTML = `<div class="line heading">${relic(picture)}<h2>${title}</h2>${button('play', icon('home') + '<span>Back to play</span>', 'small')}</div>${body}`
+  $('#lobby .heading button').ariaLabel = 'Back to play'
 }
 function friends() {
   if (!me.user)
     return page(
       'Friends',
-      '<p>Sign in to add friends and invite them to a match.</p>' + primary('account', 'Sign in'),
+      `<article class="guild">${relic('duel')}<h3>Challenge a friend</h3><p>Sign in to add friends and send private invites.</p><div class="actions">${primary('account', 'Sign in')}${small('register', 'Create account')}</div></article>`,
     )
   const rows = (list, a, b) =>
     list
@@ -216,13 +226,14 @@ function friends() {
 }
 function draw() {
   profile()
+  lobby.dataset.view = view
   if (view === 'play') dashboard()
   if (view === 'history') page('Match history', games(true))
   if (view === 'friends') friends()
   if (view === 'powers') {
     page(
       'Power-ups',
-      '<p>Lose a piece. Pick one upgrade. Tap a card for combos and effects.</p><div id="library"></div>',
+      '<p>Choose one of three upgrades after a capture. Tap a card for combo tips.</p><div id="library"></div>',
     )
     library($('#library'), modal)
   }
@@ -295,7 +306,7 @@ function receive(data) {
   room = data
   if (!data.b) {
     profile()
-    lobby.innerHTML = `<article class="waiting">${icon('swords')}<h2>Room ready</h2><p>${data.friend ? 'Waiting for ' + data.friend : 'Share this code with a friend.'}</p>
+    lobby.innerHTML = `<article class="waiting">${relic('duel')}<h2>Room ready</h2><p>${data.friend ? 'Waiting for ' + data.friend : 'Share this code with a friend.'}</p>
     <output>${data.code}</output><div class="actions">${primary('copy', 'Copy code')}${small('link', 'Copy link')}</div>
     <p>White moves first. Clock starts when Black joins.</p>${button('cancel', 'Cancel room', 'switch')}</article>`
   } else {
@@ -361,6 +372,7 @@ async function copy(value) {
 async function handle(id, value) {
   if (id === 'close') return panel.close()
   if (id === 'account') return account()
+  if (id === 'register') return auth(undefined, true)
   if (id === 'logout') {
     await api('logout', {})
     return home()

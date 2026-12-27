@@ -15,7 +15,11 @@ Checkmate wins. Castling, promotion, en passant, stalemate and automatic draw ru
 
 ## Rules
 
-After a capture, the player who lost a piece picks an upgrade. No random draws. All picks stay active for that side. Pick up to three levels per effect. The clock stops for a local pick. Online, the first available upgrade applies after 45 seconds.
+After a capture, the player who lost a piece chooses one of three random upgrades. Each offer mixes piece powers and fields when possible. The cards show how many extra legal moves each pick unlocks now. Picks stay active for that side. An effect stops appearing at level three.
+
+Select **View board** to check the position. Reopen the same cards with **Pick power-up**. Local play pauses during a pick. Online, the server saves the offer and selects the first card after 45 seconds. Reconnecting keeps the same cards and deadline.
+
+Hover, focus or tap a slot to read its effect and level. Swipe for more slots. Select the power count for the full list and combo tips. Search the Power-ups page by name or piece. In a replay, use the left and right arrow keys to step through events. The browser saves your sound setting.
 
 An upgrade adds movement options. Extra moves need an empty destination and cannot capture. They never change attack squares. Only a normal move can promote a pawn. Check still requires a legal reply. If an upgrade can save the king after a capture, the player can pick it before mate is final.
 
@@ -48,7 +52,7 @@ For example, hold d4 with Hot Zone and put a pawn on c5 with Ice Age and Moonwal
 
 ## Clock
 
-Each turn lasts 30 seconds plus bonuses, up to 60 seconds. At zero, the indicated piece explodes. The turn ends. No pick.
+The bar under the active player shows time left. Each turn lasts 30 seconds plus bonuses, up to 60 seconds. In the last five seconds the bar turns red and the board marks the piece at risk. At zero, the indicated piece explodes. The turn ends. No pick.
 The game selects the lowest-value piece that leaves both kings safe. Resolve ties from the player's home rank, then file A to H.
 Timeout in check or without a safe piece loses the game.
 

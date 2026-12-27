@@ -1,0 +1,751 @@
+/* The citadel stays at the edge of the viewport as the lobby scrolls. */
+body:not(.playing)::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+  background:
+    linear-gradient(#0f0c2550, #130f2e26),
+    url('/night.webp') center bottom/100% 100%;
+}
+body:not(.playing) {
+  background: transparent;
+}
+body:not(.playing) header {
+  background: #110e25ed;
+  box-shadow: 0 3px #05041780;
+}
+body:not(.playing) .hero,
+.mode,
+.list,
+.row,
+.stats div {
+  border-radius: 9px;
+}
+.relic {
+  display: block;
+  flex: none;
+  width: 84px;
+  aspect-ratio: 1;
+  background: url('/relics.webp') 0 0/300% 200%;
+  mix-blend-mode: screen;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+.line.heading {
+  justify-content: flex-start;
+  gap: 16px;
+  padding: 12px 20px;
+  border-block: 1px solid #8666ae63;
+  background: linear-gradient(90deg, #30204dcc, #181635a1, transparent);
+}
+.heading .relic {
+  width: 68px;
+}
+.heading button {
+  margin-left: auto;
+}
+.heading h2 {
+  font-size: clamp(16px, 2vw, 24px);
+  letter-spacing: -0.05em;
+  text-shadow: 0 3px #734a83;
+}
+.guild,
+.waiting,
+.list,
+.row,
+.stats div {
+  border: 2px solid #494066;
+  background-color: #171531ee;
+  box-shadow:
+    inset 0 2px #ffffff08,
+    0 4px #080617;
+}
+.guild {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  max-width: 540px;
+  margin: 6vh auto;
+  padding: 36px 18px;
+  border-radius: 10px;
+  background:
+    linear-gradient(#0d092690, #120c27 90%),
+    url(/kingdom.webp) center/cover;
+}
+.guild h3 {
+  font: clamp(13px, 3vw, 19px) / 1.6 var(--pixel);
+  margin: 24px 0 4px;
+}
+.guild p {
+  max-width: 32ch;
+}
+.guild .actions {
+  align-items: center;
+  justify-content: center;
+  margin-top: 18px;
+}
+.guild .small {
+  height: 46px;
+  padding: 0 14px;
+}
+.guild .relic,
+.waiting .relic {
+  width: 120px;
+  margin: auto;
+  animation: levitate 3s ease-in-out infinite;
+}
+.waiting h2 {
+  margin-top: 16px;
+}
+.empty {
+  grid-template-columns: auto auto;
+  justify-content: center;
+  align-items: center;
+  justify-items: start;
+  column-gap: 18px;
+  padding: 22px 12px;
+  background: linear-gradient(90deg, #110b2644, #241d3b80, #110b2644);
+}
+.empty .relic {
+  grid-row: span 2;
+  width: 64px;
+}
+.empty span {
+  align-self: end;
+}
+.empty small {
+  align-self: start;
+}
+.record:hover {
+  background: #42356755;
+}
+.recent h3 {
+  font-size: 21px;
+}
+dialog:not(.draft) {
+  border: 2px solid #8672ae;
+  box-shadow:
+    inset 0 3px #44335c,
+    0 0 0 4px #0e091f,
+    0 10px #0c081c,
+    0 12px 60px #040116ad;
+  background:
+    linear-gradient(#251a4299, #19152ff5 166px),
+    url(/night.webp) center/cover;
+  overscroll-behavior: contain;
+}
+dialog::backdrop {
+  background: #090622c2;
+  backdrop-filter: blur(3px);
+}
+dialog h2 {
+  overflow-wrap: anywhere;
+}
+dialog .line .relic {
+  width: 54px;
+}
+dialog button.close {
+  flex: none;
+  margin-left: auto;
+}
+dialog > .relic,
+.rule-art .relic {
+  margin: 10px auto;
+  width: 104px;
+}
+dialog .cta:disabled {
+  opacity: 0.7;
+}
+dialog:has(.rule-art) h3 {
+  color: var(--gold);
+  font-size: 18px;
+}
+dialog .switch {
+  text-decoration: underline;
+  text-underline-offset: 5px;
+}
+.find {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+.search {
+  font: inherit;
+  min-width: 0;
+  width: min(40%, 300px);
+  background: #17132e;
+  color: var(--paper);
+  padding: 10px 14px;
+  border: 1px solid #675387;
+  border-radius: 7px;
+}
+.search::placeholder {
+  color: #b7abc9;
+}
+#library .power {
+  overflow: hidden;
+  position: relative;
+  padding-top: 0;
+  border: 2px solid color-mix(in srgb, var(--tint) 38%, #161028);
+  box-shadow:
+    0 5px #090617,
+    inset 0 -3px #2c2547;
+  transition:
+    border-color 0.22s,
+    translate 0.22s;
+}
+#library .power:hover {
+  border-color: var(--tint);
+  translate: 0 -3px;
+}
+.artwell {
+  display: grid;
+  place-items: center;
+  isolation: isolate;
+  position: relative;
+  width: calc(100% + 40px);
+  background: radial-gradient(
+    ellipse at 50% 0%,
+    color-mix(in srgb, var(--tint) 28%, transparent),
+    transparent 74%
+  );
+  padding: 16px 0 4px;
+}
+.artwell:before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  opacity: 0.45;
+  background:
+    linear-gradient(#0b0825bb, #18122f70, #17142b),
+    url(/realms.webp) 50% 28%/300% auto;
+}
+.power:nth-child(3n + 1) .artwell:before {
+  background-position: 0% 28%;
+}
+.power:nth-child(3n) .artwell:before {
+  background-position: 100% 28%;
+}
+.artwell .emblem {
+  border-radius: 50%;
+  background-color: #0d0a23;
+  mix-blend-mode: normal;
+  box-shadow:
+    0 0 0 3px #17132c,
+    0 0 0 4px var(--tint),
+    0 0 20px #180726;
+}
+.power:hover .emblem {
+  animation: levitate 1.9s ease-in-out infinite;
+}
+@keyframes levitate {
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+/* Player inventory and fuse */
+.player {
+  position: relative;
+  padding: 5px 10px 9px 7px;
+  gap: 10px;
+}
+.player.active {
+  background: linear-gradient(100deg, #332451, #1b142e 75%);
+  border-color: #d89d48;
+}
+.identity {
+  flex: 0 1 auto;
+  min-width: 58px;
+}
+.player .name {
+  font-size: clamp(15px, 4.6cqw, 20px);
+  max-width: 24cqw;
+}
+.player .build {
+  font-size: clamp(11px, 3.4cqw, 14px);
+  white-space: nowrap;
+  gap: 3px;
+}
+.player .build .icon {
+  width: 11px;
+}
+.slots {
+  min-width: 0;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  overflow-x: auto;
+  gap: clamp(4px, 1.35cqw, 9px);
+  padding: 3px;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+}
+.slots::-webkit-scrollbar {
+  display: none;
+}
+.slot {
+  background: #0d0b20;
+  border-radius: 5px;
+  flex: none;
+  position: relative;
+  scroll-snap-align: start;
+  width: clamp(34px, min(10.6cqw, var(--row) - 19px), 50px);
+  aspect-ratio: 1;
+  border: 2px solid var(--tint, #494165);
+  box-shadow: 0 2px #44315b;
+  touch-action: pan-x;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+.slot .emblem {
+  width: 90%;
+  mix-blend-mode: normal;
+  border-radius: 3px;
+}
+.vacant .icon {
+  color: #31294d;
+  width: 46%;
+  height: 46%;
+}
+.slot b {
+  position: absolute;
+  bottom: -2px;
+  right: -3px;
+  font: 8px var(--pixel);
+  color: #fff5ce;
+  padding: 3px;
+  background: #171329;
+  border-radius: 2px;
+}
+.slot:focus-visible,
+.slot:hover {
+  outline: 2px solid #fff5cb;
+  outline-offset: 0;
+}
+.fuse {
+  background: #100b1d;
+  height: 7px;
+  overflow: hidden;
+  border-radius: 2px;
+  position: relative;
+}
+.player .fuse {
+  position: absolute;
+  bottom: 1px;
+  left: 3px;
+  right: 3px;
+  height: 5px;
+}
+.fuse i {
+  display: block;
+  height: 100%;
+  transform-origin: left;
+  background: linear-gradient(180deg, #fff5ac 0 30%, #ffc536 30% 75%, #e18418 75%);
+  transition: transform 0.11s linear;
+  position: relative;
+}
+.fuse i:after {
+  content: '';
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: 5px;
+  background: white;
+  box-shadow: 0 0 9px 4px #ffed9c;
+}
+.fuse:after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(to right, transparent 0 calc(5% - 2px), #14092d80 calc(5% - 2px) 5%);
+}
+.fuse.low i {
+  background: #ff912c;
+}
+.fuse.urgent i {
+  background: #ff3739;
+  animation: alarm 0.6s ease-in-out infinite alternate;
+}
+@keyframes alarm {
+  to {
+    filter: brightness(1.7);
+  }
+}
+#tooltip {
+  z-index: 30;
+  position: fixed;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: min(320px, 94vw);
+  background: #16112afc;
+  border: 2px solid var(--tint);
+  padding: 12px;
+  border-radius: 7px;
+  box-shadow:
+    0 5px #0a071c,
+    0 10px 18px #09041ca6;
+  pointer-events: none;
+  font-size: 14px;
+  line-height: 1.4;
+}
+#tooltip strong {
+  display: block;
+  color: var(--tint);
+  font-size: 16px;
+  margin-bottom: 2px;
+}
+#tooltip .emblem {
+  width: 52px;
+}
+
+/* Three illustrated upgrade cards */
+#match.draft {
+  width: min(94vw, 910px);
+  max-height: 94svh;
+  padding: clamp(16px, 2vw, 28px);
+  overflow: auto;
+  background:
+    linear-gradient(#1c103a70, #120c27dd),
+    url(/night.webp) center/cover;
+  border: 2px solid #a187cd;
+  box-shadow:
+    0 0 0 4px #10091e,
+    0 10px #0b0719,
+    inset 0 3px #45306b;
+}
+.draft .line {
+  margin: 0;
+  justify-content: center;
+}
+.draft h2 {
+  font: clamp(16px, 2vw, 23px) / 1.35 var(--pixel);
+  color: #ffda69;
+  text-shadow: 0 3px #813835;
+  text-align: center;
+}
+.draft button.close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+}
+.draft p {
+  text-align: center;
+  margin: 10px 0 18px;
+  color: #ddd5ee;
+  font-size: 16px;
+}
+.draft .fuse {
+  margin: -4px 0 18px;
+}
+.choices {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 16px;
+}
+.offer {
+  --accent: #ffbf54;
+  --position: 0%;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  justify-content: flex-start;
+  gap: 0;
+  overflow: hidden;
+  border: 2px solid var(--accent);
+  border-radius: 10px;
+  isolation: isolate;
+  background: #120e26;
+  box-shadow:
+    0 5px #0b051b,
+    inset 0 -3px color-mix(in srgb, var(--accent) 22%, transparent);
+  transition:
+    translate 0.18s,
+    box-shadow 0.2s;
+  animation: deal 0.36s calc(0.08s * var(--i)) both;
+}
+.offer:nth-child(2) {
+  --accent: #c09aff;
+  --position: 50%;
+}
+.offer:nth-child(3) {
+  --accent: #68e6cd;
+  --position: 100%;
+}
+.offer:before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    linear-gradient(transparent 0%, #120e2655 28%, #120e26 53%),
+    url(/realms.webp) var(--position) 25%/300% auto;
+}
+.vignette {
+  display: grid;
+  place-items: center;
+  min-height: 145px;
+  width: 100%;
+}
+.vignette .emblem {
+  border-radius: 50%;
+  width: 100px;
+  background-color: #0d071f;
+  mix-blend-mode: normal;
+  box-shadow:
+    0 0 0 4px #1a1232,
+    0 0 0 6px var(--accent),
+    0 0 28px 4px #090424;
+  animation: levitate 3.4s calc(-0.9s * var(--i)) ease-in-out infinite;
+}
+.details {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 16px 20px;
+  font-size: 16px;
+  width: 100%;
+  height: 100%;
+}
+.kind {
+  color: var(--accent);
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.kind i {
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+  rotate: 45deg;
+}
+.details strong {
+  font-size: 24px;
+  font-weight: 700;
+}
+.details small {
+  font-size: 14px;
+  color: #cdc3e4;
+}
+.details b {
+  color: #7af4bd;
+  font-size: 14px;
+  margin-top: auto;
+}
+.details b.danger {
+  color: #ff7676;
+}
+.offer:focus-visible,
+.offer:hover {
+  box-shadow: 0 0 20px color-mix(in srgb, var(--accent) 30%, transparent);
+  translate: 0 -4px;
+}
+dialog.draft .view-board {
+  width: auto;
+  margin: 20px auto 0;
+  padding: 0 22px;
+}
+@keyframes deal {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@container (max-width:330px) {
+  .slot {
+    width: clamp(32px, 10.6cqw, 37px);
+  }
+  .player .build {
+    font-size: 11px;
+  }
+}
+@media (max-width: 680px) {
+  .hero {
+    background-size:
+      100% 100%,
+      154% auto;
+  }
+  .line.heading {
+    padding: 8px 4px;
+    gap: 9px;
+    margin-bottom: 16px;
+  }
+  .heading .relic {
+    width: 44px;
+  }
+  .heading button span {
+    display: none;
+  }
+  .heading button {
+    min-width: 42px;
+  }
+  .empty {
+    text-align: left;
+    padding: 16px;
+    gap: 9px;
+    row-gap: 2px;
+  }
+  .empty .relic {
+    width: 48px;
+  }
+  .empty small {
+    font-size: 13px;
+  }
+  .find {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .find .filters {
+    margin: 6px 0 0;
+  }
+  .search {
+    width: 100%;
+  }
+  .artwell {
+    width: calc(100% + 16px);
+  }
+  .player {
+    gap: 6px;
+    padding-right: 6px;
+  }
+  .slot b {
+    font-size: 7px;
+    padding: 2px;
+  }
+  .slots {
+    gap: 4px;
+  }
+  .power .artwell {
+    padding-bottom: 8px;
+  }
+  .hero .actions button {
+    min-height: 46px;
+  }
+}
+@media (max-width: 680px), (max-height: 520px) and (max-width: 760px) {
+  #match.draft {
+    padding: 13px;
+  }
+  .draft .line {
+    height: 38px;
+  }
+  .draft button.close {
+    top: 10px;
+    right: 10px;
+    min-width: 38px;
+    height: 38px;
+  }
+  .draft p {
+    font-size: 14px;
+    margin: 4px 0 10px;
+  }
+  .choices {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .offer {
+    flex-direction: row;
+    text-align: left;
+    min-height: 130px;
+  }
+  .offer:before {
+    right: 56%;
+    background:
+      linear-gradient(90deg, #10092b17 0%, #120e26 88%),
+      url(/realms.webp) var(--position) 27%/300% auto;
+  }
+  .vignette {
+    width: 28%;
+    min-height: 0;
+    flex: none;
+  }
+  .vignette .emblem {
+    width: 72%;
+    max-width: 80px;
+    box-shadow:
+      0 0 0 2px #18122c,
+      0 0 0 3px var(--accent);
+  }
+  .details {
+    padding: 10px 9px 10px 3px;
+    align-items: flex-start;
+    font-size: 14px;
+    gap: 3px;
+    height: auto;
+  }
+  .details strong {
+    font-size: 18px;
+  }
+  .details small,
+  .details b {
+    font-size: 13px;
+  }
+  .kind {
+    font-size: 10px;
+  }
+  .draft .fuse {
+    margin: 0 0 12px;
+  }
+  dialog.draft .view-board {
+    margin-top: 14px;
+  }
+}
+@media (max-height: 510px) and (min-aspect-ratio: 3/2) {
+  .player .avatar {
+    display: none;
+  }
+  .identity {
+    min-width: 54px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fuse i,
+  .waiting .relic,
+  .guild .relic,
+  .vignette .emblem,
+  .offer,
+  .power:hover .emblem {
+    transition: none;
+    animation: none;
+  }
+}
+
+#board.urgent .at-risk img {
+  filter: drop-shadow(0 0 3px #ff2619);
+}
+#board.urgent .at-risk:before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  box-shadow:
+    inset 0 0 0 3px #fa3126,
+    inset 0 0 12px #ff3c00;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #board.urgent .at-risk:before {
+    animation: danger 0.55s ease-in-out infinite alternate;
+  }
+}
+@keyframes danger {
+  to {
+    opacity: 0.5;
+  }
+}

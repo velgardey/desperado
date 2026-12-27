@@ -1,5 +1,7 @@
 import { cast, color, emblem, travel } from './effects.js'
-import { power, filters, filterCards } from './library.js'
+import { power } from './library.js'
+import { rollOffer, legacyOffer } from './draft.js'
+import { meter, paintMeter, slots, hideTip, offerCards, relic } from './interface.js'
 import { Game, perks } from './engine.js'
 import { sprites, icon } from './art.js'
 
@@ -16,6 +18,9 @@ let selected, last, target
 let deadline = 0
 let remaining = 30000
 let sound = true
+try {
+  sound = localStorage.getItem('blitz-sound') !== 'off'
+} catch {}
 let audio
 let log = [],
   events = []
@@ -55,34 +60,39 @@ for (const side of ['b', 'w']) {
   panel.className = 'player'
   panel.id = side
   panel.innerHTML = `<img class="avatar" alt="" src="${sprites[side]}">
-    <div><div class="name">${names[side]}</div><button class="build"></button></div>
-    <div class="badges"></div>
-    <div class="timer">${icon('clock')}<span>00:30</span></div>`
+    <div class="identity"><div class="name">${names[side]}</div><button class="build"></button></div>
+    <div class="slots"></div>
+    ${meter(names[side] + ' turn time')}`
   panel.querySelector('button').onclick = () => guide(side)
   $('section').append(panel)
 }
-function paintClock(side, seconds) {
-  const timer = $('#' + side + ' .timer')
-  timer.querySelector('span').textContent =
-    seconds === 60 ? '01:00' : '00:' + String(seconds).padStart(2, '0')
-  timer.classList.toggle('urgent', seconds <= 5)
+function paintClock() {
+  board.classList.toggle('urgent', !!deadline && !game.pending && remaining <= 5000)
+  const max = game.pending && online ? 45 : game.seconds
+  paintMeter($('#' + game.turn + ' .fuse'), remaining, max)
+  if (dialog.open && dialog.classList.contains('draft') && online)
+    paintMeter(dialog.querySelector('.fuse'), remaining, max)
 }
 function players() {
+  hideTip()
   for (const side of ['b', 'w']) {
     const panel = $('#' + side)
-    panel.querySelector('.name').textContent = online?.[side] || replay?.[side] || names[side]
+    const name = online?.[side] || replay?.[side] || names[side]
+    panel.querySelector('.name').textContent = name
+    panel.querySelector('.name').title = name
     panel.style.order = (side === 'w') !== flipped ? 2 : -1
     panel.classList.toggle('active', side === game.turn && !game.result)
     const levels = game.levels[side]
-    const n = Object.values(levels).reduce((a, b) => a + b, 0)
-    panel.querySelector('.build').innerHTML = icon('bolt') + n + ' Power-up' + (n === 1 ? '' : 's')
-    panel.querySelector('.badges').innerHTML = perks
-      .filter((p) => levels[p.id])
-      .slice(-3)
-      .map((p) => `<span title="${p.name}">${emblem(p.id)}×${levels[p.id]}</span>`)
-      .join('')
-    paintClock(side, side === game.turn ? Math.ceil(remaining / 1000) : game.secondsFor(side))
+    const count = Object.keys(levels).length
+    const build = panel.querySelector('.build')
+    build.innerHTML =
+      icon('bolt') +
+      (online || replay ? names[side] + ' · ' + count : count + ' power' + (count === 1 ? '' : 's'))
+    build.ariaLabel = name + ' powers'
+    slots(panel.querySelector('.slots'), levels)
+    panel.querySelector('.fuse').hidden = !!(replay || game.result || side !== game.turn)
   }
+  paintClock()
 }
 function drawBoard() {
   const moves = selected ? game.moves(selected) : []
@@ -100,6 +110,7 @@ function drawBoard() {
     .map((s, i) => {
       const piece = game.chess.get(s)
       const classes = ['cell']
+      if (s === target) classes.push('at-risk')
       if ((Math.floor(i / 8) + i) % 2) classes.push('dark')
       if (last?.from === s || last?.to === s) classes.push('last')
       if (s === selected) classes.push('selected')
@@ -145,6 +156,7 @@ function render() {
   $('#controls button').onclick = pauseMenu
 }
 export function leaveMatch() {
+  hideTip()
   deadline = 0
   started = false
   dialog.close()
@@ -180,7 +192,7 @@ function nextTurn() {
   deadline = game.pending || game.result ? 0 : Date.now() + remaining
   render()
   if (game.result) {
-    popup(game.result, '<button class="primary">Play again</button>')
+    popup(game.result, relic('cup') + '<button class="primary">Play again</button>')
     dialog.querySelector('.primary').onclick = start
   } else if (game.pending) draft()
 }
@@ -189,13 +201,11 @@ function tick() {
   const before = Math.ceil(remaining / 1000)
   remaining = Math.max(0, deadline - Date.now())
   const seconds = Math.ceil(remaining / 1000)
+  paintClock()
   if (seconds !== before) {
-    paintClock(game.turn, seconds)
     if (seconds && seconds <= 5) beep(280)
   }
   if (online) {
-    const counter = dialog.querySelector('#pickTime')
-    if (counter) counter.textContent = seconds + 's'
     return remaining === 0
   }
   if (remaining) return false
@@ -226,6 +236,7 @@ function commit(to, promotion) {
   if (online) return submit(event)
   const move = game.move(selected, to, promotion)
   if (!move) return
+  if (game.pending) event.offer = rollOffer(game)
   record(event)
   last = move
   log.push(move.san)
@@ -330,56 +341,42 @@ function popup(title, html, keepClock = false) {
     if (tick()) return
     deadline = 0
   }
+  hideTip()
   dialog.className = ''
   dialog.innerHTML = `<div class="line"><h2 id="title">${title}</h2><button class="small close" aria-label="Close">${icon('close')}</button></div>${html}`
   dialog.querySelector('.close').onclick = resume
   dialog.showModal()
   dialog.scrollTop = 0
 }
-function cards(side, choose = false) {
-  const levels = side ? game.levels[side] : {}
-  const options = choose ? game.draftOptions() : []
+function cards(player) {
+  const levels = game.levels[player]
   return (
-    perks
-      .filter((p) => choose || !side || levels[p.id])
-      .map((p) => {
-        const level = levels[p.id] || 0
-        const option = options.find((o) => o.id === p.id)
-        const hint = option?.added
-          ? '+' + option.added + ' legal move' + (option.added === 1 ? '' : 's') + ' now'
-          : option?.needsEscape
-            ? 'Checkmate if picked'
-            : ''
-        const tag = choose ? 'button' : 'div'
-        const capped = level >= p.max
-        const text = choose && !capped ? 'Lv. ' + (level + 1) : capped ? 'MAX' : level ? 'Lv. ' + level : ''
-        return `<${tag} class="perk" ${choose && capped ? 'disabled' : ''} data-field="${!!p.field}" data-id="${p.id}">
-      ${emblem(p.id)}<span><b>${p.name}</b> <em>${text}</em>${hint ? '<small class="hint">' + hint + '</small>' : ''}<small>${p.description}</small>${p.upgrade ? '<small>' + p.upgrade + '</small>' : ''}</span></${tag}>`
+    Object.keys(levels)
+      .map((id) => {
+        const p = power(id)
+        return `<div class="perk">${emblem(id)}<span><b>${p.name}</b> <em>Lv. ${levels[id]}</em><small>${p.description} ${p.upgrade}</small><small class="hint">${p.combo}</small></span></div>`
       })
-      .join('') || '<p>No powers yet.</p>'
+      .join('') || '<p>Lose a piece to a capture to unlock your first power.</p>'
   )
 }
 function draft() {
   if (!pendingChoice()) return
-  const countdown = online ? '<span id="pickTime">' + Math.ceil(remaining / 1000) + 's</span>' : ''
+  const offer = (online?.events || events).at(-1)?.offer || legacyOffer(game)
   popup(
-    (online ? 'Your pick' : names[game.turn] + ' picks') + countdown,
-    '<p>' +
-      (online ? 'Pick before zero. First available power applies at zero.' : 'Clock paused. Effects stack.') +
-      '</p>' +
-      filters() +
-      '<div class="choices">' +
-      cards(game.turn, true) +
-      '</div><button class="small">View board</button>',
+    online ? 'Your pick' : names[game.turn] + ' picks',
+    `<p>${online ? 'Pick one. When time runs out, you get the first card.' : 'Choose one upgrade. The clock is paused.'}</p>
+    ${online ? meter('Choice time') : ''}
+    <div class="choices">${offerCards(game, offer)}</div>
+    <button class="small view-board">${icon('playroom')} View board</button>`,
   )
   dialog.className = 'draft'
-  filterCards(dialog)
-  dialog.querySelectorAll('.perk').forEach(
+  if (online) paintClock()
+  dialog.querySelectorAll('.offer').forEach(
     (btn) =>
       (btn.onclick = () => {
         const id = btn.dataset.id
         if (online) return submit({ type: 'pick', id })
-        if (game.pick(id)) {
+        if (offer.includes(id) && game.pick(id)) {
           record({ type: 'pick', id })
           log.push(power(id).name)
           beep(940, 0.22)
@@ -388,26 +385,26 @@ function draft() {
         }
       }),
   )
-  dialog.querySelector('.small:not(.close)').onclick = resume
+  dialog.querySelector('.view-board').onclick = resume
 }
 export function guide(player) {
   if (player) return popup(names[player] + ' powers', cards(player))
   popup(
     'How to play',
-    `<p>White moves first. Drag a piece or tap it and a marked square. Checkmate wins.</p>
-    <h3>Build your powers</h3><p>Lose a piece to a capture. Pick one upgrade. Online, pick within 45 seconds or get the first available upgrade. Repeat picks increase levels.</p>
+    `<div class="rule-art">${relic('duel')}</div><p>White moves first. Drag a piece or tap it and a marked square. Checkmate wins.</p>
+    <h3>Build your powers</h3><p>Lose a piece to a capture. Choose one of three random upgrades. Online, pick within 45 seconds or get the first card. Tap or hover over a slot to inspect it. Swipe the slots for more. Repeat picks increase levels.</p>
     <p>Colored dots show extra moves. These moves cannot capture. Use them to set up normal attacks. A pawn on its start rank can advance two squares again.</p>
     <h3>Stack field effects</h3><p>Small marks show your fields. Start on a field for +1 range on scalable piece powers. This bonus applies once per move. Hold Hot Zone for another +1. Range limits still apply.</p>
-    <h3>Beat the clock</h3><p>Each turn starts at 30 seconds. Bonuses can raise this to 60. At zero, your lowest-value safe piece explodes. Ties start at your home rank, then file A. You lose the turn. No free pick.</p>
+    <h3>Beat the clock</h3><p>The bar under your name shows your time. Each turn starts at 30 seconds. Bonuses can raise this to 60. At zero, your lowest-value safe piece explodes. Ties start at your home rank, then file A. You lose the turn. No free pick.</p>
     <p>If no piece is safe or you are in check, timeout loses the match. Online clocks keep running in menus.</p>`,
   )
 }
 function pauseMenu() {
-  const moves = log.map((m, i) => (i % 2 ? '' : i / 2 + 1 + '. ') + m).join(' ')
+  const moves = log.join(' · ')
   if (online) {
     popup(
       'Match menu',
-      `<p>Clock running.</p><p>${moves || 'No moves yet.'}</p><button class="primary">Return</button><button class="small">Resign</button>`,
+      `${relic('hourglass')}<p>Clock running.</p><p>${moves || 'No moves yet.'}</p><button class="primary">Return</button><button class="small">Resign</button>`,
     )
     dialog.querySelector('.primary').onclick = resume
     dialog.querySelector('.small:not(.close)').onclick = () => {
@@ -418,7 +415,7 @@ function pauseMenu() {
   }
   popup(
     'Paused',
-    `<p>${moves || 'No moves yet.'}</p><button class="primary">Resume</button><button class="small">Restart match</button>`,
+    `${relic('hourglass')}<p>${moves || 'No moves yet.'}</p><button class="primary">Resume</button><button class="small">Restart match</button>`,
   )
   dialog.querySelector('.primary').onclick = resume
   dialog.querySelector('.small:not(.close)').onclick = () => {
@@ -437,11 +434,17 @@ $('#flip').onclick = () => {
 }
 $('#help').innerHTML = icon('book')
 $('#help').onclick = () => guide()
-$('#sound').innerHTML = icon('sound')
+function paintSound() {
+  $('#sound').innerHTML = icon(sound ? 'sound' : 'mute')
+  $('#sound').ariaLabel = $('#sound').title = sound ? 'Mute sound' : 'Enable sound'
+}
+paintSound()
 $('#sound').onclick = () => {
   sound = !sound
-  $('#sound').innerHTML = icon(sound ? 'sound' : 'mute')
-  $('#sound').title = sound ? 'Mute sound' : 'Enable sound'
+  try {
+    localStorage.setItem('blitz-sound', sound ? 'on' : 'off')
+  } catch {}
+  paintSound()
   beep()
 }
 
@@ -501,7 +504,7 @@ export function updateRoom(data, user, send, home) {
     }
   }
   if (data.result) {
-    popup(data.result, '<button class="primary">Dashboard</button>')
+    popup(data.result, relic('cup') + '<button class="primary">Dashboard</button>')
     dialog.querySelector('.primary').onclick = home
   } else if (pendingChoice()) draft()
 }
@@ -528,3 +531,13 @@ function replayActions() {
   $('#controls button').onclick = () => seek(cursor - 1)
   $('#controls button:last-child').onclick = () => seek(cursor + 1)
 }
+
+window.addEventListener('keydown', (event) => {
+  if ($('main').hidden || $('dialog[open]') || event.altKey || event.metaKey || event.ctrlKey) return
+  if (event.key === 'Escape' && selected) {
+    selected = null
+    drawBoard()
+  }
+  if (replay && event.key === 'ArrowLeft' && cursor > 0) seek(cursor - 1)
+  if (replay && event.key === 'ArrowRight' && cursor < replay.events.length) seek(cursor + 1)
+})

@@ -528,9 +528,6 @@ dialog [role='alert']:not(:empty) {
   mix-blend-mode: screen;
   image-rendering: pixelated;
 }
-.badges .emblem {
-  width: 26px;
-}
 #panel h3 {
   font-size: 18px;
   color: var(--gold);
@@ -604,46 +601,6 @@ dialog [role='alert']:not(:empty) {
 }
 .perk:disabled {
   opacity: 0.5;
-}
-.draft {
-  width: min(94vw, 790px);
-  padding: 18px;
-  overflow: hidden;
-  max-height: 94svh;
-}
-.draft[open] {
-  display: flex;
-  flex-direction: column;
-}
-.draft .line {
-  margin: 0;
-}
-.draft p {
-  font-size: 14px;
-  margin: 4px 0;
-}
-.draft .filters {
-  margin: 8px 0 14px;
-}
-.choices {
-  overflow: auto;
-  overscroll-behavior: contain;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 9px;
-  padding-bottom: 4px;
-}
-.choices .perk {
-  margin: 0;
-}
-.draft button.small {
-  flex: none;
-}
-#pickTime {
-  font-size: 12px;
-  display: inline-block;
-  margin-left: 16px;
-  color: white;
 }
 @media (max-width: 1040px) {
   #tabs {
@@ -858,12 +815,6 @@ dialog [role='alert']:not(:empty) {
   .filters button {
     font-size: 14px;
     padding: 9px 12px;
-  }
-  .choices {
-    grid-template-columns: 1fr;
-  }
-  .draft {
-    padding: 12px;
   }
   .perk {
     padding: 9px;
