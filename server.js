@@ -322,7 +322,8 @@ export function createApi({ dbPath = process.env.BLITZ_DB || join(homedir(), '.b
 
 const dist = fileURLToPath(new URL('./dist/', import.meta.url))
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css',
-  '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff', '.png': 'image/png', '.webp': 'image/webp' }
+  '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff', '.png': 'image/png', '.webp': 'image/webp',
+  '.ico': 'image/x-icon' }
 
 async function serve(req, res) {
   try {
