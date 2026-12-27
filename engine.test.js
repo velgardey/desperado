@@ -37,7 +37,6 @@ test('only the player suffering a capture can draft, and play is paused until th
   play(game, 'd8d5')
   assert.equal(game.pick('ghost'), true)
   assert.deepEqual(game.levels, { w: { ghost: 1 }, b: { moon: 1 } })
-  assert.deepEqual(perks.map(p => p.id), ['moon', 'ghost', 'zone'])
 })
 
 test('bonuses stack across repeated drafts and Hot Zone needs a friendly center piece', () => {
@@ -258,4 +257,215 @@ test('a pawn can advance twice again on its start rank', () => {
   game.levels.w.moon = 1
   play(game, 'e2e3', 'a7a6', 'e3e2', 'a6a5', 'e2e4')
   assert.equal(game.chess.get('e4').type, 'p')
+})
+
+test('all 15 powers can be drafted up to their cap, with no wasted picks', () => {
+  assert.deepEqual(perks.map(p => p.id), [
+    'moon', 'ghost', 'titan', 'force', 'micro', 'doom', 'blink', 'wing', 'crown', 'dash',
+    'zone', 'ice', 'warp', 'castle', 'storm',
+  ])
+  for (const [i, { id, max, field, name, description, upgrade, combo }] of perks.entries()) {
+    assert.equal(field, i >= 10)
+    assert.ok(name && description && upgrade && combo)
+    assert.equal(max, 3)
+    const game = new Game()
+    play(game, 'e2e4', 'd7d5', 'e4d5')
+    assert.equal(game.canPick('constructor'), false)
+    for (let level = 1; level <= max; level++) {
+      game.pending = true
+      assert.ok(game.canPick(id))
+      assert.ok(game.pick(id))
+      assert.equal(game.levels.b[id], level)
+      assert.equal(game.levels.w[id], undefined)
+    }
+    game.pending = true
+    assert.equal(game.canPick(id), false)
+    assert.equal(game.pick(id), false)
+    assert.ok(game.pending)
+    assert.ok(game.pick(perks[(i + 1) % perks.length].id))
+  }
+})
+
+function position(fen, levels) {
+  const game = new Game(fen)
+  game.levels[game.turn] = levels
+  assert.equal(game.result, null)
+  return game
+}
+
+test('each scalable move grows one square per level and reports its source', () => {
+  const cases = [
+    ['moon', '1k6/8/8/8/3P4/8/8/7K w - - 0 1', 'd4', ['d3', 'd2', 'd1']],
+    ['ghost', '1k6/8/8/8/3N4/8/8/R6K w - - 0 1', 'd4', ['e4', 'f4', 'g4']],
+    ['titan', '1k6/8/8/8/3Rp3/8/8/7K w - - 0 1', 'd4', ['f4', 'g4', 'h4']],
+    ['force', '1k6/8/8/8/3B4/8/8/R6K w - - 0 1', 'd4', ['e4', 'f4', 'g4']],
+    ['micro', '1k6/8/8/8/3P4/8/8/7K w - - 0 1', 'd4', ['e4', 'f4', 'g4']],
+    ['doom', '1k6/8/8/8/3R4/8/8/7K w - - 0 1', 'd4', ['e5', 'f6', 'g7']],
+    ['blink', '1k6/8/8/4P3/3B4/8/8/7K w - - 0 1', 'd4', ['f6', 'g7', 'h8']],
+    ['wing', '1k6/8/8/8/3NP3/8/8/7K w - - 0 1', 'd4', ['f4', 'g4', 'h4']],
+    ['ice', '1k6/8/8/8/2P5/8/8/7K w - - 0 1', 'c4', ['d4', 'e4', 'f4']],
+    ['castle', '1k6/8/8/8/8/8/3N4/R6K w - - 0 1', 'd2', ['d3', 'd4', 'd5']],
+    ['storm', '1k6/8/8/8/3P4/8/8/7K w - - 0 1', 'd4', ['e5', 'f6', 'g7']],
+  ]
+  for (const [id, fen, from, moves] of cases) {
+    for (const [index, to] of moves.entries()) {
+      const game = position(fen, { [id]: index + 1 })
+      const choices = game.moves(from).filter(m => m.perk === id)
+      assert.ok(choices.some(m => m.to === to), id + to)
+      assert.ok(!choices.some(m => m.to === moves[index + 1]))
+      assert.equal(game.seconds, 32 + 2 * index)
+      assert.equal(game.move(from, to).perk, id)
+      assert.equal(game.pending, false)
+    }
+  }
+})
+
+test('vaults require an adjacent blocker and stop at the next piece, Air Jordan clears either', () => {
+  const rook = position('1k6/8/8/8/3RP1p1/8/8/7K w - - 0 1', { titan: 3 })
+  assert.equal(rook.move('d4', 'g4'), false)
+  assert.equal(rook.move('d4', 'h4'), false)
+  assert.deepEqual(rook.moves('d4').filter(m => m.perk), [{ from: 'd4', to: 'f4', perk: 'titan' }])
+  const bishop = position('1k6/6p1/8/4p3/3B4/8/8/7K w - - 0 1', { blink: 3 })
+  assert.equal(bishop.move('d4', 'g7'), false)
+  assert.equal(bishop.move('d4', 'h8'), false)
+  assert.equal(bishop.move('d4', 'f6').perk, 'blink')
+  const knight = position('1k6/8/8/8/3NP1p1/8/8/7K w - - 0 1', { ghost: 3, wing: 3 })
+  assert.equal(knight.move('d4', 'g4'), false)
+  assert.equal(knight.move('d4', 'h4').perk, 'wing')
+})
+
+test('Force Pull stops level with the king, and sliding powers respect other pieces', () => {
+  const game = position('1k6/8/8/8/3B4/8/3P4/5K2 w - - 0 1', { force: 3 })
+  assert.deepEqual(game.moves('d4').filter(m => m.perk).map(m => m.to).sort(), ['d3', 'e4', 'f4'])
+  const pawn = position('1k6/8/5p2/8/3Pp3/8/8/7K w - - 0 1', { micro: 3, storm: 3 })
+  for (const to of ['f6', 'g7', 'e4', 'f4']) assert.equal(pawn.move('d4', to), false)
+})
+
+test('Royal Flush jumps to empty squares and can activate Hot Zone without adding attacks', () => {
+  const game = position('7k/8/8/8/1p6/2P5/2Q1K3/8 w - - 0 1', { crown: 3, zone: 2 })
+  assert.equal(game.seconds, 36)
+  assert.equal(game.move('c2', 'b4'), false)
+  assert.equal(game.chess.isAttacked('a3', 'w'), false)
+  assert.equal(game.move('c2', 'd4').perk, 'crown')
+  assert.equal(game.secondsFor('w'), 44)
+})
+
+test('Fast Forward allows en passant both ways, expires on an extra move, never skips promotion', () => {
+  for (const [fen, from, to, attacker, ep] of [
+    ['7k/8/8/3p4/8/4P3/8/7K w - - 0 1', 'e3', 'e5', 'd5', 'e4'],
+    ['7k/8/3p4/8/4P3/8/8/7K b - - 0 1', 'd6', 'd4', 'e4', 'd5'],
+  ]) {
+    const game = position(fen, { dash: 3 })
+    assert.equal(game.seconds, 36)
+    assert.equal(game.move(from, to).perk, 'dash')
+    game.levels[game.turn].storm = 1
+    assert.deepEqual(game.moves(attacker).filter(m => m.to === ep), [{ from: attacker, to: ep }])
+    assert.equal(game.move(attacker, ep).captured, 'p')
+    assert.equal(game.chess.get(to), undefined)
+    assert.equal(game.pending, true)
+    const missed = position(fen, { dash: 1 })
+    assert.ok(missed.move(from, to))
+    missed.levels[missed.turn].micro = 1
+    assert.equal(missed.move(attacker, (attacker[0] === 'd' ? 'c' : 'f') + attacker[1]).perk, 'micro')
+    assert.equal(missed.chess.fen().split(' ')[3], '-')
+  }
+  const game = position('7k/8/2P5/8/4p3/4P3/8/7K w - - 0 1', { dash: 3, storm: 3 })
+  assert.equal(game.move('e3', 'e5'), false)
+  assert.equal(game.move('c6', 'c8'), false)
+  assert.equal(game.move('c6', 'a8'), false)
+  play(game, 'c6c7', 'h8h7')
+  assert.equal(game.moves('c7').length, 4)
+  assert.equal(game.move('c7', 'c8', 'r').perk, undefined)
+})
+
+test('field highlights and effects belong to the drafter and Warp Pipes expand symmetrically', () => {
+  const game = position('7k/8/8/8/P2p4/8/P7/6K1 w - - 0 1', { zone: 1, warp: 1, storm: 1 })
+  assert.equal(game.seconds, 32)
+  assert.deepEqual(game.fieldSquares('warp'), ['a4', 'h4', 'a5', 'h5'])
+  assert.deepEqual(game.fieldSquares('warp', 'b'), [])
+  assert.equal(game.fieldSquares('storm').length, 16)
+  assert.equal(game.fieldSquares('zone').length, 4)
+  assert.equal(game.move('a2', 'h2'), false)
+  game.levels.w.warp = 2
+  assert.equal(game.fieldSquares('warp').length, 8)
+  assert.equal(game.move('a2', 'h2'), false)
+  game.levels.w.warp = 3
+  assert.equal(game.fieldSquares('warp').length, 12)
+  assert.equal(game.seconds, 36)
+  assert.equal(game.move('a4', 'h4').perk, 'warp')
+  assert.equal(game.seconds, 30)
+  game.levels.b = { castle: 2, ice: 1, storm: 1 }
+  assert.equal(game.fieldSquares('castle').length, 16)
+  assert.ok(game.fieldSquares('castle').includes('h8'))
+  assert.equal(game.fieldSquares('ice').length, 16)
+  assert.equal(game.move('d4', 'c3').perk, 'storm')
+  assert.equal(game.move('a2', 'h2').perk, 'warp')
+})
+
+test('overlapping fields boost piece powers once, Hot Zone stacks separately to the cap', () => {
+  const game = position('1k6/8/2P5/8/3P4/8/8/7K w - - 0 1', { ice: 1, storm: 1, moon: 1 })
+  assert.equal(game.move('c6', 'c3'), false)
+  assert.ok(game.moves('c6').some(m => m.to === 'c4'))
+  game.levels.w.zone = 1
+  assert.equal(game.move('c6', 'c2'), false)
+  assert.ok(game.moves('c6').some(m => m.to === 'e6' && m.perk === 'ice'))
+  assert.equal(game.move('c6', 'c3').perk, 'moon')
+  const fort = position('1k6/3b4/4p3/8/8/8/8/7K b - - 0 1', { castle: 1, blink: 1 })
+  assert.ok(fort.moves('d7').some(m => m.to === 'd6' && m.perk === 'castle'))
+  assert.equal(fort.move('d7', 'g4').perk, 'blink')
+  const pipe = position('1k6/8/8/8/RP6/8/8/7K w - - 0 1', { warp: 1, titan: 1 })
+  assert.equal(pipe.move('a4', 'd4').perk, 'titan')
+})
+
+test('normal moves take priority and duplicate power destinations appear only once', () => {
+  const game = new Game()
+  game.levels.w = Object.fromEntries(perks.map(p => [p.id, p.max]))
+  assert.equal(game.seconds, 60)
+  assert.deepEqual(game.moves('c2').find(m => m.to === 'c4'), { from: 'c2', to: 'c4' })
+  const choices = game.moves('b1')
+  assert.equal(new Set(choices.map(m => m.to)).size, choices.length)
+  assert.deepEqual(game.move('c2', 'c4'), { from: 'c2', to: 'c4', san: 'c4' })
+})
+
+test('all powers respect pins, kings never gain powers, rook vaults revoke castling rights', () => {
+  const levels = Object.fromEntries(perks.map(p => [p.id, p.max]))
+  for (const piece of ['N', 'P', 'B', 'Q', 'R']) {
+    const game = position('2r4k/8/8/8/8/2' + piece + '5/8/2K5 w - - 0 1', levels)
+    assert.ok(game.moves('c3').every(m => m.to[0] === 'c'))
+    assert.ok(game.moves('c1').every(m => !m.perk))
+  }
+  const rook = position('4k3/8/8/8/8/8/P7/R3K2R w KQ - 0 1', { titan: 1 })
+  assert.equal(rook.move('a1', 'a3').perk, 'titan')
+  play(rook, 'e8e7', 'a3a1')
+  assert.deepEqual(rook.chess.getCastlingRights('w'), { k: true, q: false })
+})
+
+test('a newly drafted field can extend an existing power to save the king', () => {
+  const game = new Game('8/8/8/8/8/1kP5/8/K2B3r b - - 0 1')
+  game.levels.w.moon = 1
+  assert.equal(game.move('h1', 'd1').san, 'Rxd1+')
+  assert.ok(game.chess.isCheckmate())
+  assert.ok(game.pending)
+  assert.ok(game.pick('ice'))
+  assert.equal(game.move('c3', 'c1').perk, 'moon')
+})
+
+test('checkmate cannot defer to a fourth upgrade', () => {
+  const game = new Game('8/8/8/1P6/8/2k5/P7/K1B4r b - - 0 1')
+  game.levels.w.moon = 3
+  assert.equal(game.move('h1', 'c1').san, 'Rxc1#')
+  assert.equal(game.result, 'Black wins by checkmate')
+  assert.equal(game.pending, false)
+})
+
+test('replay from the opening needs only drafted IDs and move coordinates', () => {
+  const game = new Game()
+  play(game, 'e2e4', 'd7d5', 'e4d5')
+  assert.ok(game.pick('titan'))
+  play(game, 'd8d5')
+  assert.ok(game.pick('micro'))
+  play(game, 'a2a3')
+  assert.deepEqual(game.move('a8', 'a6'), { from: 'a8', to: 'a6', perk: 'titan', san: 'Ra8-a6' })
+  assert.equal(game.move('a3', 'b3').perk, 'micro')
+  assert.equal(game.chess.fen(), '1nb1kbnr/ppp1pppp/r7/3q4/8/1P6/1PPP1PPP/RNBQKBNR b KQk - 0 4')
 })

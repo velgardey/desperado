@@ -1,27 +1,10 @@
 import { Chess } from 'chess.js'
+import { center, fieldSquares, perks, targets } from './powers.js'
 
-export const perks = [
-  {
-    id: 'moon',
-    name: 'Moonwalk',
-    description: 'Pawns step back through empty squares. +1 range (max 3) and +2s per pick.',
-  },
-  {
-    id: 'ghost',
-    name: "Can't See Me",
-    description: 'Knights also slide like rooks to empty squares. +1 range (max 3), +2s per pick.',
-  },
-  {
-    id: 'zone',
-    name: 'Hot Zone',
-    description: 'Hold d4, d5, e4 or e5. +1 range to unlocked perks, +4s per pick.',
-  },
-]
+export { perks }
 
-const center = ['d4', 'd5', 'e4', 'e5']
 const value = { p: 1, n: 3, b: 3, r: 5, q: 9 }
 const files = 'abcdefgh'
-const steps = [[0, 1], [0, -1], [1, 0], [-1, 0]]
 const other = color => color === 'w' ? 'b' : 'w'
 
 // Moonwalk can put a pawn on its own back rank, outside standard FEN rules.
@@ -53,44 +36,47 @@ export class Game {
     return this.secondsFor(this.turn)
   }
 
-  secondsFor(side) {
-    const { moon = 0, ghost = 0, zone = 0 } = this.levels[side]
-    return Math.min(60, 30 + 2 * (moon + ghost) + (this.inCenter(side) ? 4 * zone : 0))
+  fieldSquares(id, side = this.turn) {
+    return [...fieldSquares(id, side, this.levels[side][id])]
   }
 
-  #specialMoves(from, levels = this.levels[this.turn]) {
-    const piece = this.chess.get(from)
-    if (piece?.color !== this.turn) return []
-    const level = piece.type === 'p' ? levels.moon : piece.type === 'n' ? levels.ghost : 0
-    if (!level) return []
-    const range = Math.min(3, level + (levels.zone && this.inCenter(this.turn) ? 1 : 0))
-    const directions = piece.type === 'p' ? [[0, this.turn === 'w' ? -1 : 1]] : steps
+  secondsFor(side) {
+    let seconds = 30
+    for (const { id, field } of perks) {
+      const level = this.levels[side][id]
+      if (!level) continue
+      if (field && !fieldSquares(id, side, level).some(s => this.chess.get(s)?.color === side)) continue
+      seconds += level * (id === 'zone' ? 4 : 2)
+    }
+    return Math.min(60, seconds)
+  }
 
+  #specialMoves(from, levels = this.levels[this.turn], ordinary = []) {
+    const piece = this.chess.get(from)
+    if (piece?.color !== this.turn || piece.type === 'k') return []
+    const hot = levels.zone && this.inCenter(this.turn) ? 1 : 0
     const moves = []
-    for (const [dx, dy] of directions) {
-      for (let distance = 1; distance <= range; distance++) {
-        const file = files[files.indexOf(from[0]) + dx * distance]
-        const rank = Number(from[1]) + dy * distance
-        if (!file || rank < 1 || rank > 8) break
-        const to = file + rank
-        if (this.chess.get(to)) break
-        const board = copyBoard(this.chess)
-        board.remove(from)
-        board.put(piece, to)
-        if (!board.isCheck()) moves.push({ from, to, board })
-      }
+    for (const [to, perk] of targets(this.chess, from, piece, levels, hot)) {
+      if (ordinary.some(move => move.to === to)) continue
+      const board = copyBoard(this.chess)
+      board.remove(from)
+      board.put(piece, to)
+      if (!board.isCheck()) moves.push({ from, to, perk, board })
     }
     return moves
   }
 
   #choices(from) {
     if (this.result || this.pending || this.chess.get(from)?.color !== this.turn) return []
-    return this.chess.moves({ square: from, verbose: true }).concat(this.#specialMoves(from))
+    const ordinary = this.chess.moves({ square: from, verbose: true })
+    return ordinary.concat(this.#specialMoves(from, this.levels[this.turn], ordinary))
   }
 
   moves(from) {
-    return this.#choices(from).map(({ to, promotion }) =>
-      promotion ? { from, to, promotion } : { from, to })
+    return this.#choices(from).map(({ to, promotion, perk }) => {
+      if (promotion) return { from, to, promotion }
+      return perk ? { from, to, perk } : { from, to }
+    })
   }
 
   move(from, to, promotion = 'q') {
@@ -99,9 +85,10 @@ export class Game {
     if (!choice) return false
     let san, captured
     if (choice.board) {
-      const pawn = this.chess.get(from).type === 'p'
-      san = (pawn ? '' : 'N') + from + '-' + to
-      this.#pass(choice.board, pawn)
+      const { type } = this.chess.get(from)
+      san = (type === 'p' ? '' : type.toUpperCase()) + from + '-' + to
+      const ep = choice.perk === 'dash' ? from[0] + ((Number(from[1]) + Number(to[1])) / 2) : '-'
+      this.#pass(choice.board, type === 'p', ep)
     } else {
       const move = this.chess.move(choice)
       captured = move.captured
@@ -110,11 +97,17 @@ export class Game {
     this.#finishTurn(Boolean(captured))
     // Standard SAN cannot account for a perk that makes check escapable.
     if (this.chess.isCheck()) san += this.result?.endsWith('checkmate') ? '#' : '+'
+    if (choice.perk) return { from, to, san, perk: choice.perk }
     return captured ? { from, to, san, captured } : { from, to, san }
   }
 
+  canPick(id) {
+    const perk = perks.find(p => p.id === id)
+    return Boolean(perk && (this.levels[this.turn][id] || 0) < perk.max)
+  }
+
   pick(id) {
-    if (!this.pending || !perks.some(perk => perk.id === id)) return false
+    if (!this.pending || !this.canPick(id)) return false
     const levels = this.levels[this.turn]
     levels[id] = (levels[id] || 0) + 1
     this.pending = false
@@ -136,7 +129,7 @@ export class Game {
     if (!(this.chess.isCheckmate() || this.chess.isStalemate()) || this.#hasSpecial()) return
     // Test each possible pick independently. Only a single upgrade is available.
     const levels = this.levels[this.turn]
-    if (capture && perks.some(({ id }) =>
+    if (capture && perks.some(({ id }) => this.canPick(id) &&
       this.#hasSpecial({ ...levels, [id]: (levels[id] || 0) + 1 }))) return
     if (this.chess.isCheck()) this.#loss('checkmate')
     else this.result = 'Draw by stalemate'
@@ -152,13 +145,13 @@ export class Game {
     if (this.chess.isInsufficientMaterial()) this.result = 'Draw by insufficient material'
     else if (this.chess.isDrawByFiftyMoves()) this.result = 'Draw by fifty-move rule'
     else if (count >= 3) this.result = 'Draw by repetition'
-    else this.pending = capture
+    else this.pending = capture && perks.some(({ id }) => this.canPick(id))
   }
 
-  // Advance a nonstandard move. Rights reflect any lost rook and en passant expires.
-  #pass(board, resetHalfMoves) {
+  // Advance a nonstandard move. Board edits revoke castling rights. Only a fresh dash grants en passant.
+  #pass(board, resetHalfMoves, ep = '-') {
     const [layout, turn, rights, , half, full] = board.fen().split(' ')
-    const next = [layout, other(turn), rights, '-', resetHalfMoves ? 0 : Number(half) + 1,
+    const next = [layout, other(turn), rights, ep, resetHalfMoves ? 0 : Number(half) + 1,
       Number(full) + (turn === 'b' ? 1 : 0)]
     this.chess.load(next.join(' '), { skipValidation: true })
   }
