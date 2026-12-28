@@ -24,11 +24,21 @@ For manual setup, create a Node **Web Service** from the repository root. Copy t
 - Finish the match. Redeploy the service. Sign in again, open History and confirm the replay is available. This checks persistence beyond a single Render instance.
 - Later pushes to `main` trigger a build and deployment. The server recovers absolute deadlines. Time continues during disconnections and deployments. A missed draft takes the first card of the saved offer.
 
+## Custom domain
+
+1. Claim a domain you control. Check the renewal price and the auto-renew setting before checkout.
+2. Open the Blitzbreak web service in Render. Go to **Settings → Custom Domains → Add Custom Domain**. Enter your domain, such as `blitzbreak.live`.
+3. At your DNS provider, follow the records shown by Render. For a subdomain such as `play`, create a CNAME pointing to `blitzbreak.onrender.com` without a protocol or path. For the root domain, use the ALIAS, ANAME or A record Render shows. Configure `www` if Render requests it. Keep unrelated mail and verification records.
+4. Select **Verify** in Render. Wait for HTTPS, then test sign-in and a room invite on the new address. Existing sessions and local match history stay on the old browser origin. Online games remain in Neon.
+5. Keep the Render hostname enabled for the health check, or switch the workflow to the new domain before disabling that hostname.
+
+See [Render custom domains](https://render.com/docs/custom-domains) and [DNS setup](https://render.com/docs/configure-other-dns).
+
 ## Health checks
 
-[Render health check](.github/workflows/render-health.yml) requests `https://blitzbreak.onrender.com/healthz` every five minutes, starting at minute 2 of each hour. A run passes when the service returns `ok`. Use **Actions → Render health check → Run workflow** for a manual check. Update `HEALTH_URL` if the service URL changes.
+[Render health check](.github/workflows/render-health.yml) requests `https://blitzbreak.onrender.com/healthz` every 14 minutes, starting Sunday at 00:03 UTC. The schedule rotates the starting minute by hour and weekday to keep intervals even across midnight. A run passes when the service returns `ok`. Use **Actions → Render health check → Run workflow** for a manual check. Update `HEALTH_URL` if the service URL changes.
 
-The schedule requests 288 runs per day. GitHub can delay or skip scheduled runs and can disable them after 60 days without repository activity in public repositories. Check Actions and Render usage limits. These requests can reduce cold starts. They do not guarantee uptime or test database connectivity.
+The schedule requests 720 runs per week (102 or 103 per day). A free Render web service can spin down after 15 minutes without inbound traffic. This leaves only one minute of scheduling margin. GitHub can delay or skip scheduled runs and can disable them after 60 days without repository activity in public repositories. Check Actions and Render usage limits. These requests can reduce cold starts. They do not guarantee uptime or test database connectivity.
 
 ## Operations
 
