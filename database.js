@@ -14,6 +14,13 @@ function schema(postgres) {
       name TEXT PRIMARY KEY, salt ${bytes} NOT NULL, hash ${bytes} NOT NULL
     );
     CREATE UNIQUE INDEX IF NOT EXISTS users_name_ci ON users (lower(name));
+    CREATE TABLE IF NOT EXISTS avatars (
+      name TEXT PRIMARY KEY REFERENCES users(name),
+      avatar INTEGER NOT NULL CHECK (avatar BETWEEN 0 AND 11)
+    );
+    CREATE TABLE IF NOT EXISTS matchmaking (
+      name TEXT PRIMARY KEY REFERENCES users(name), expires BIGINT NOT NULL, code TEXT
+    );
     CREATE TABLE IF NOT EXISTS sessions (
       digest ${bytes} PRIMARY KEY, "user" TEXT NOT NULL, expires BIGINT NOT NULL
     );
@@ -136,7 +143,7 @@ async function postgres(url) {
     try {
       await client.query('BEGIN')
       // Transaction-scoped locks also work with Neon's pooled endpoint. Serialize
-      // create/join/cancel and friendship changes across overlapping deployments.
+      // room, matchmaking and friendship changes across overlapping deployments.
       if (lobby) await client.query('SELECT pg_advisory_xact_lock(77215001)')
       const result = await fn(pgQueries(client))
       await client.query('COMMIT')

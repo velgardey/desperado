@@ -131,5 +131,17 @@ test(
     assert.equal(dashboard.active, null)
     assert.equal(dashboard.history[0].result, 'White wins by resignation')
     assert.equal(typeof dashboard.history[0].ended, 'number')
+
+    await a.ok(x, 'avatar', { avatar: 11 })
+    assert.deepEqual((await b.ok(y, 'me')).avatars, { [a.name]: 11, [b.name]: 0 })
+    const searches = await Promise.all([a.ok(x, 'queue', {}), b.ok(y, 'queue', {})])
+    const paired = searches.filter(result => result.code)
+    assert.equal(paired.length, 1)
+    assert.deepEqual(await a.ok(y, 'queue', {}), paired[0])
+    assert.deepEqual(await b.ok(x, 'unqueue', {}), paired[0])
+    const game = await a.ok(y, 'game?code=' + paired[0].code + '&version=0')
+    assert.deepEqual(game.avatars, { [a.name]: 11, [b.name]: 0 })
+    assert.deepEqual(new Set([game.w, game.b]), new Set([a.name, b.name]))
+    await b.ok(x, 'act', { ...paired[0], type: 'resign', version: 0 })
   },
 )

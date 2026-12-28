@@ -1,15 +1,18 @@
 import { cast, color, emblem, travel } from './effects.js'
 import { power } from './library.js'
 import { showPreview, flipPreview } from './preview.js'
-import { rollOffer, legacyOffer } from './draft.js'
+import { rollOffer, legacyOffer, pickSeconds } from './draft.js'
 import { meter, paintMeter, inventory, hideTip, offerCards, relic } from './interface.js'
 import { Game, perks } from './engine.js'
 import { levelText, turnCap } from './powers.js'
 import { boardExample } from './examples.js'
 import { sprites, icon } from './art.js'
+import { annotations } from './annotations.js'
+import { portrait } from './avatars.js'
 
 const $ = (selector) => document.querySelector(selector)
 const board = $('#board')
+const marks = annotations(board)
 const dialog = $('dialog')
 const names = { w: 'White', b: 'Black' }
 const pieces = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' }
@@ -81,7 +84,7 @@ for (const side of ['b', 'w']) {
   const panel = document.createElement('div')
   panel.className = 'player'
   panel.id = side
-  panel.innerHTML = `<img class="avatar" alt="" src="${sprites[side]}">
+  panel.innerHTML = `<div class="avatar"></div>
     <div class="identity"><div class="name">${names[side]}</div><button class="build"></button></div>
     <div class="inventory"></div>
     ${meter(names[side] + ' turn time')}`
@@ -91,16 +94,33 @@ for (const side of ['b', 'w']) {
 }
 function paintClock() {
   board.classList.toggle('urgent', !!deadline && !game.pending && remaining <= 5000)
-  const max = game.pending && online ? 45 : game.seconds
+  const max = game.pending ? pickSeconds : game.seconds
   paintMeter($('#' + game.turn + ' .fuse'), remaining, max)
-  if (dialog.open && dialog.classList.contains('draft') && online)
+  if (dialog.open && dialog.classList.contains('draft')) {
     paintMeter(dialog.querySelector('.fuse'), remaining, max)
+    const countdown = dialog.querySelector('.pick-seconds')
+    const text = Math.ceil(remaining / 1000) + 's'
+    if (countdown.textContent !== text) countdown.textContent = text
+  }
 }
 function players() {
   hideTip()
+  const values = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 }
+  const lead = game.chess
+    .board()
+    .flat()
+    .reduce((total, p) => (p ? total + (p.color === 'w' ? 1 : -1) * values[p.type] : total), 0)
   for (const side of ['b', 'w']) {
     const panel = $('#' + side)
     const name = online?.[side] || replay?.[side] || names[side]
+    const advantage = side === 'w' ? lead : -lead
+    const avatar = panel.querySelector('.avatar')
+    avatar.innerHTML = online ? portrait(online.avatars?.[name]) : `<img alt="" src="${sprites[side]}">`
+    if (advantage > 0)
+      avatar.insertAdjacentHTML(
+        'beforeend',
+        `<b class="lead" title="Material advantage" aria-label="Ahead by ${advantage} material points">+${advantage}</b>`,
+      )
     panel.querySelector('.name').textContent = name
     panel.querySelector('.name').title = name
     panel.style.order = (side === 'w') !== flipped ? 2 : -1
@@ -118,6 +138,7 @@ function players() {
   paintClock()
 }
 function drawBoard() {
+  marks.clear()
   const moves = selected ? game.moves(selected) : []
   const fields = new Map()
   for (const p of perks.filter((p) => p.field && game.levels[game.turn][p.id])) {
@@ -137,9 +158,15 @@ function drawBoard() {
       if ((Math.floor(i / 8) + i) % 2) classes.push('dark')
       if (last?.from === s || last?.to === s) classes.push('last')
       if (s === selected) classes.push('selected')
-      if (moves.some((m) => m.to === s)) classes.push('legal')
+      const move = moves.find((m) => m.to === s)
+      if (move) {
+        classes.push('legal')
+        // En passant lands on an empty diagonal. Pawn powers cannot capture.
+        if (piece || (!move.perk && selected[0] !== s[0] && game.chess.get(selected).type === 'p'))
+          classes.push('can-capture')
+      }
       if (piece?.type === 'k' && piece.color === game.turn && check) classes.push('check')
-      const effect = moves.find((m) => m.to === s)?.perk
+      const effect = move?.perk
       const ground = fields.get(s) || []
       if (effect) classes.push('enhanced')
       if (ground.length) classes.push('field')
@@ -178,10 +205,13 @@ function render() {
       : 'Timeout loses'
   $('#controls').innerHTML =
     `<div class="status"><strong>${online ? (mine() ? 'Your turn' : 'Opponent') : names[game.turn] + ' to move'}${game.chess.isCheck() ? ' • Check' : ''}</strong><span>${warning}</span></div>
+    <button class="small mark" aria-pressed="false" aria-label="Draw on board" title="Tap to mark or drag to draw. Press again to clear.">${icon('pencil')}</button>
     <button class="small" aria-label="${online ? 'Match menu' : 'Pause match'}">${icon(online ? 'book' : 'pause')}</button>`
-  $('#controls button').onclick = pauseMenu
+  marks.attach($('#controls .mark'))
+  $('#controls button:last-child').onclick = pauseMenu
 }
 export function leaveMatch() {
+  marks.clear()
   capture = null
   $('#flip').disabled = false
   hideTip()
@@ -235,7 +265,7 @@ function nextTurn(move) {
   stopDrag()
   dialog.close()
   selected = null
-  remaining = game.seconds * 1000
+  remaining = (game.pending ? pickSeconds : game.seconds) * 1000
   target = game.victim
   deadline = game.pending || game.result ? 0 : Date.now() + remaining
   render()
@@ -260,6 +290,12 @@ function tick() {
   }
   if (remaining) return false
   deadline = 0
+  if (game.pending) {
+    const id = events.at(-1).offer[0]
+    chooseLocal(id)
+    notice('Auto-pick · ' + power(id).name)
+    return true
+  }
   const victim = game.expire()
   record({ type: 'expire' })
   last = null
@@ -324,6 +360,7 @@ function select(s) {
 // Keep taps and keyboard clicks native. Begin a drag only after actual motion.
 let drag
 function stopDrag() {
+  drag?.over?.classList.remove('drop-target')
   $('#floating')?.remove()
   $('.dragging')?.classList.remove('dragging')
   drag = null
@@ -360,6 +397,12 @@ window.addEventListener('pointermove', (e) => {
     document.body.append(drag.image)
     board.setPointerCapture(e.pointerId)
   }
+  const over = document.elementFromPoint(e.clientX, e.clientY)?.closest('.cell')
+  if (drag.over !== over) {
+    drag.over?.classList.remove('drop-target')
+    over?.classList.add('drop-target')
+    drag.over = over
+  }
   drag.image.style.left = e.clientX + 'px'
   drag.image.style.top = e.clientY + 'px'
 })
@@ -372,6 +415,7 @@ window.addEventListener('pointerup', (e) => {
 })
 window.addEventListener('pointercancel', stopDrag)
 board.onclick = (e) => {
+  if (board.classList.contains('drawing')) return
   const s = e.target.closest('button')?.dataset.square
   if (s) select(s)
 }
@@ -388,7 +432,7 @@ dialog.oncancel = (e) => {
   resume()
 }
 function popup(title, html, keepClock = false) {
-  if (!online && !keepClock && deadline) {
+  if (!online && !game.pending && !keepClock && deadline) {
     if (tick()) return
     deadline = 0
   }
@@ -410,31 +454,37 @@ function cards(player) {
       .join('') || '<p>Lose a piece to a capture to unlock your first power.</p>'
   )
 }
+function chooseLocal(id) {
+  if (!game.pick(id)) return
+  record({ type: 'pick', id })
+  log.push(power(id).name)
+  beep(940, 0.22)
+  nextTurn()
+  cast(board, id)
+}
+
 function draft() {
-  if (capture || !pendingChoice()) return
+  if (capture || !pendingChoice() || tick()) return
+  // Start after the capture animation. Reopening the draft keeps its deadline.
+  if (!online && !deadline) deadline = Date.now() + remaining
   const offer = (online?.events || events).at(-1)?.offer || legacyOffer(game)
   const picks = game.draftOptions()
   popup(
     online ? 'Your pick' : names[game.turn] + ' picks',
-    `<p>${online ? 'Pick one. When time runs out, you get the first card.' : 'Choose one upgrade. The clock is paused.'}</p>
-    ${online ? meter('Choice time') : ''}
+    `<div class="pick-clock">${icon('clock')}<p>At zero, you get the first card.</p>
+    <span class="pick-seconds" aria-hidden="true"></span>${meter('Choice time')}</div>
     <div class="draft-options"><div class="choices">${offerCards(picks, offer)}</div>
     <button class="small view-board">${icon('playroom')} View board</button></div>`,
   )
   dialog.className = 'draft'
-  if (online) paintClock()
+  paintClock()
   dialog.querySelectorAll('.offer').forEach(
     (btn) =>
       (btn.onclick = () => {
         const id = btn.dataset.id
+        if (tick() || !pendingChoice() || !offer.includes(id)) return
         if (online) return submit({ type: 'pick', id })
-        if (offer.includes(id) && game.pick(id)) {
-          record({ type: 'pick', id })
-          log.push(power(id).name)
-          beep(940, 0.22)
-          nextTurn()
-          cast(board, id)
-        }
+        chooseLocal(id)
       }),
   )
   dialog.querySelector('.view-board').onclick = resume
@@ -457,7 +507,7 @@ function draft() {
         options.classList.add('returned')
         title.textContent = 'Preview'
         const context = live ? 'New move on your board.' : 'Example only.'
-        instructions.textContent = context + (online ? ' Timer running.' : ' Clock paused.')
+        instructions.textContent = context
         dialog.append(demo)
         showPreview(demo, power(id), {
           side: game.turn,
@@ -489,9 +539,10 @@ export function guide(player) {
   if (player) return popup(names[player] + ' powers', cards(player))
   popup(
     'How to play',
-    `<div class="rule-art">${relic('duel')}</div><p>White moves first. Drag a piece or tap it and a marked square. Checkmate wins.</p>
-    <h3>Build your powers</h3><p>Lose a piece to a capture. Choose one of three random upgrades. Online, pick within 45 seconds or get the first card. Tap or hover over a slot to highlight its pieces or field. Swipe, scroll or use the arrows to see more. Select the power count for combo tips. Repeat picks increase levels.</p>
-    <p>Colored dots show extra moves. These moves cannot capture. Use them to set up normal attacks. A pawn on its start rank can advance two squares again.</p>
+    `<div class="rule-art">${relic('duel')}</div><p>White moves first. Drag a piece or tap it and a marked square. Checkmate wins. A plus on your portrait shows your material lead. Powers do not count toward it.</p>
+    <h3>Plan a move</h3><p>Select the pencil. Tap a square to mark it or drag to draw an arrow. Select the pencil again to clear. You can also use the right mouse button. Marks stay on this device. The clock keeps running.</p>
+    <h3>Build your powers</h3><p>Lose a piece to a capture. Choose one of three random upgrades. Pick within ${pickSeconds} seconds or get the first card. The timer keeps running in previews. Tap or hover over a slot to see an example and highlight its pieces or field. Swipe, scroll or use the arrows to see more. Select the power count for combo tips. Repeat picks increase levels.</p>
+    <p>Red brackets show captures. Dots show ordinary moves. Diamonds show extra moves. These moves cannot capture. Use them to set up normal attacks. A pawn on its start rank can advance two squares again.</p>
     <h3>Stack field effects</h3><p>Small marks show your fields. Start on any field except Hot Zone for +1 range on scalable piece powers. Overlapping fields count once. Hold Hot Zone for +1 on scalable powers and field slides. Slides stop at three squares and jumps at four. Warp Pipes use fixed exits.</p>
     <h3>Beat the clock</h3><p>The bar under your name shows your time. Each turn starts at 30 seconds. Bonuses can raise this to 60. At zero, your lowest-value safe piece explodes. Ties start at your home rank, then file A. You lose the turn. No free pick.</p>
     <p>If no piece is safe or you are in check, timeout loses the match. Online clocks keep running in menus.</p>`,
@@ -564,6 +615,14 @@ function apply(event) {
 
 export function updateRoom(data, user, send, home) {
   if (online && online.events.length === data.events.length) {
+    for (const seat of ['w', 'b']) {
+      const player = data[seat]
+      if (data.avatars?.[player] !== online.avatars?.[player]) {
+        const face = $('#' + seat + ' .portrait')
+        if (face) face.outerHTML = portrait(data.avatars?.[player])
+      }
+    }
+    online.avatars = data.avatars
     // A faster poll can correct network lag without disturbing a move or an open dialog.
     deadline = Math.min(deadline, Date.now() + data.deadline - data.now)
     return
@@ -637,6 +696,7 @@ function replayActions() {
 
 window.addEventListener('keydown', (event) => {
   if ($('main').hidden || $('dialog[open]') || event.altKey || event.metaKey || event.ctrlKey) return
+  if (event.key === 'Escape') marks.clear()
   if (event.key === 'Escape' && selected) {
     selected = null
     drawBoard()

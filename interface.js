@@ -1,6 +1,7 @@
 import { color, emblem } from './effects.js'
 import { power } from './library.js'
 import { levelText, levelTime, turnCap } from './powers.js'
+import { slotPreview } from './preview.js'
 import { icon } from './art.js'
 
 const trophies = ['duo', 'scroll', 'key', 'cup', 'duel', 'hourglass']
@@ -33,6 +34,7 @@ export function hideTip() {
   document.querySelectorAll('.inspected').forEach((cell) => cell.classList.remove('inspected'))
   source.removeAttribute('aria-describedby')
   tip.hidden = true
+  tip.replaceChildren()
   source = null
 }
 function reveal(button, p, level, inspect) {
@@ -41,7 +43,12 @@ function reveal(button, p, level, inspect) {
   source = button
   button.setAttribute('aria-describedby', tip.id)
   tip.style.setProperty('--tint', color(p.id))
-  tip.innerHTML = `${emblem(p.id)}<div><strong>${p.name} · Lv. ${level}</strong><span>${levelText(p, level)}</span>${info ? `<small>${info}</small>` : ''}</div>`
+  tip.innerHTML = `<div class="tip-window" aria-hidden="true"><div class="demo-board"></div></div>
+    <div class="tip-text"><strong>${p.name} · Lv. ${level}</strong>
+    <span>${levelText(p, level)}</span>${info ? `<small>${info}</small>` : ''}
+    <small class="sample"></small></div>`
+  const move = slotPreview(tip.querySelector('.demo-board'), p, level, button.closest('.player').id)
+  tip.querySelector('.sample').textContent = 'Example · ' + move
   tip.hidden = false
   const rect = button.getBoundingClientRect()
   const board = document.querySelector('#board').getBoundingClientRect()
@@ -59,6 +66,8 @@ function reveal(button, p, level, inspect) {
   let top = rect.top > innerHeight / 2 ? above : below
   if (!aside && rect.bottom <= board.top) top = above >= 6 ? above : board.bottom + 8
   if (!aside && rect.top >= board.bottom) top = below <= limit ? below : board.top - tip.offsetHeight - 8
+  if (!aside && top < 6 && below <= limit) top = below
+  if (!aside && top > limit && above >= 6) top = above
   tip.style.top = Math.max(6, Math.min(limit, top)) + 'px'
 }
 document.addEventListener(

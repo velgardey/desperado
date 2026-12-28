@@ -91,6 +91,119 @@ test('account validation, salted credentials, login, revocation and expiry', asy
   assert.equal((await guest.me()).user, null)
 })
 
+test('profile pictures persist, use preset IDs and only appear for visible players', async t => {
+  const { a, b, client, start, stop } = await arena(t)
+  await client().request('/avatar', { avatar: 1 }, 401)
+  for (const avatar of [undefined, null, true, -1, 12, 1.5, '1', 'data:image/png;base64,...']) {
+    await a.request('/avatar', { avatar }, 400)
+  }
+  assert.deepEqual((await a.me()).avatars, { Carol: 0 })
+  assert.deepEqual(await a.request('/avatar', { avatar: 11, name: 'Max' }), { avatar: 11 })
+  assert.deepEqual((await b.me()).avatars, { Max: 0 })
+  await b.request('/avatar', { avatar: 3 })
+  await a.request('/friend', { name: 'Max' })
+  await stop()
+  await start()
+  const avatars = { Carol: 11, Max: 3 }
+  assert.deepEqual((await a.me()).avatars, avatars)
+  assert.deepEqual((await b.me()).avatars, avatars)
+  await b.request('/friend', { name: 'Carol' })
+  const { code } = await a.request('/create', { friend: 'Max' })
+  assert.deepEqual((await b.me()).avatars, avatars)
+  await b.request('/join', { code })
+  assert.deepEqual((await a.game(code)).avatars, avatars)
+  await b.request('/avatar', { avatar: 0 })
+  avatars.Max = 0
+  assert.deepEqual((await a.request('/game?code=' + code + '&version=0')).avatars, avatars)
+  assert.deepEqual((await a.move(code, 0, 'e2', 'e4')).avatars, avatars)
+})
+
+test('matchmaking pairs two distinct players once, starts the clock and survives late cancellation', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() })
+  const { a, b, client } = await arena(t)
+  for (const path of ['/queue', '/unqueue']) await client().request(path, {}, 401)
+  await a.request('/avatar', { avatar: 9 })
+  assert.deepEqual(await a.request('/queue', {}), { code: null })
+  assert.deepEqual(await a.request('/queue', {}), { code: null })
+  assert.equal((await a.me()).active, null)
+  const c = client()
+  await c.register('Gene')
+  const contenders = [b, c]
+  const results = await Promise.all(contenders.map(player => player.request('/queue', {})))
+  const matched = results.findIndex(result => result.code)
+  assert.notEqual(matched, -1)
+  const { code } = results[matched]
+  const waiting = contenders[1 - matched]
+  assert.deepEqual(results[1 - matched], { code: null })
+  await waiting.game(code, 403)
+  assert.deepEqual(await waiting.request('/unqueue', {}), { code: null })
+  assert.deepEqual(await a.request('/unqueue', {}), { code })
+  assert.deepEqual(await a.request('/queue', {}), { code })
+  assert.equal((await contenders[matched].me()).active, code)
+  const game = await a.game(code)
+  const opponent = ['Max', 'Gene'][matched]
+  assert.deepEqual(new Set([game.w, game.b]), new Set(['Carol', opponent]))
+  assert.deepEqual(game.avatars, { Carol: 9, [opponent]: 0 })
+  assert.equal(game.deadline, Date.now() + new Game().seconds * 1000)
+  t.mock.timers.tick(new Game().seconds * 1000)
+  await new Promise(setImmediate)
+  assert.deepEqual((await a.game(code)).events, [{ type: 'expire' }])
+})
+
+test('cancel, inactivity and sign-out remove searches while a heartbeat renews them', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() })
+  const { a, b } = await arena(t)
+  const search = async player => assert.deepEqual(await player.request('/queue', {}), { code: null })
+  await search(a)
+  assert.deepEqual(await a.request('/unqueue', {}), { code: null })
+  await search(b)
+  t.mock.timers.tick(12000)
+  await search(a)
+  await a.request('/logout', {})
+  await search(b)
+  await a.request('/login', { name: 'Carol', password: 'pass1234' })
+  t.mock.timers.tick(9000)
+  await search(b)
+  t.mock.timers.tick(9000)
+  const { code } = await a.request('/queue', {})
+  assert.ok(code)
+  assert.deepEqual(await b.request('/queue', {}), { code })
+})
+
+test('a quick resignation before the first queue poll still delivers the finished game once', async t => {
+  const { a, b } = await arena(t)
+  await a.request('/queue', {})
+  const { code } = await b.request('/queue', {})
+  await b.request('/act', { code, type: 'resign', version: 0 })
+  assert.deepEqual(await a.request('/queue', {}), { code })
+  assert.match((await a.game(code)).result, /wins by resignation/)
+  assert.deepEqual(await a.request('/queue', {}), { code: null })
+})
+
+test('a search cannot outlive its authenticated session', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const { a, b } = await arena(t)
+  t.mock.timers.tick(30 * 86400 * 1000 - 1)
+  await a.request('/queue', {})
+  t.mock.timers.tick(2)
+  await a.request('/queue', {}, 401)
+  await b.request('/login', { name: 'Max', password: 'pass1234' })
+  assert.deepEqual(await b.request('/queue', {}), { code: null })
+})
+
+test('creating or joining a room leaves matchmaking without queuing active players', async t => {
+  const { a, b } = await arena(t)
+  await a.request('/queue', {})
+  const room = await a.request('/create', {})
+  await a.request('/queue', {}, 409)
+  assert.deepEqual(await a.request('/unqueue', {}), { code: null })
+  assert.deepEqual(await b.request('/queue', {}), { code: null })
+  await b.request('/join', room)
+  assert.deepEqual(await b.request('/queue', {}), room)
+  await a.request('/act', { ...room, type: 'resign', version: 0 })
+  assert.deepEqual(await a.request('/queue', {}), { code: null })
+})
+
 test('reciprocal friendships, multiple friends, invitations and room access', async t => {
   const { a, b, client } = await arena(t)
   const c = client()
@@ -298,4 +411,15 @@ test('legacy captures use a stable fallback for new picks and keep historical pi
   assert.deepEqual((await b.game(code)).events, events)
   const picked = await a.request('/act', { code, type: 'pick', version: 5, id: offer[1] })
   assert.deepEqual(picked.events, [...events, { type: 'pick', id: offer[1] }])
+})
+
+test('a stale tab cannot enroll, cancel or change a portrait for a new session owner', async t => {
+  const { a, b } = await arena(t)
+  const stale = { expectedUser: 'Carol' }
+  await b.request('/queue', stale, 409)
+  await b.request('/avatar', { ...stale, avatar: 8 }, 409)
+  assert.equal((await b.me()).avatars.Max, 0)
+  assert.deepEqual(await a.request('/queue', stale), { code: null })
+  await a.request('/unqueue', { expectedUser: 'Max' }, 409)
+  assert.ok((await b.request('/queue', { expectedUser: 'Max' })).code)
 })

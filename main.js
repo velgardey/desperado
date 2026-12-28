@@ -4,6 +4,8 @@ import './theme.css'
 import './preview.css'
 import { relic } from './interface.js'
 import { icon, sprites } from './art.js'
+import { avatarNames, portrait } from './avatars.js'
+import { quickMatch } from './matchmaking.js'
 import { library } from './library.js'
 import { startLocal, updateRoom, leaveMatch, notice, showReplay, guide } from './match.js'
 
@@ -33,11 +35,12 @@ const button = (action, label, cls = '', value = '') =>
 const primary = (action, label, value) => button(action, label, 'cta', value)
 const small = (action, label, value) => button(action, label, 'small', value)
 
-async function api(route, body) {
+async function api(route, body, options) {
   let res
   try {
     res = await fetch('/api/' + route, {
       signal: AbortSignal.timeout(20000),
+      ...options,
       ...(body && {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Blitz': '1' },
@@ -85,35 +88,78 @@ function form(title, fields, label, submit, footer = '') {
 }
 const nameInput =
   '<label>Username<input name="name" required minlength="3" maxlength="20" pattern="[a-zA-Z0-9_]{3,20}" placeholder="Player name" autocomplete="username" autocapitalize="none"></label>'
-function auth(after = () => navigate(view), register = false) {
+function auth(after = () => navigate(view), register = false, intro = '') {
   const label = register ? 'Create account' : 'Sign in'
   form(
     label,
-    nameInput +
+    intro +
+      nameInput +
       `<label>Password<input name="password" type="password" required minlength="8" maxlength="128" placeholder="8 or more characters" autocomplete="${register ? 'new' : 'current'}-password"></label>
     ${register ? '<p>Use 3–20 letters, digits or underscores for your name.</p>' : ''}`,
     label,
     async (values) => {
+      const form = panel.querySelector('form')
       await api(register ? 'register' : 'login', values)
       await refresh()
+      if (!panel.open || !form.isConnected) return
       panel.close()
       await after()
     },
     `<button class="switch">${register ? 'Already registered? Sign in' : 'New player? Create account'}</button>`,
   )
-  panel.querySelector('.switch').onclick = () => auth(after, !register)
+  panel.querySelector('.switch').onclick = () => auth(after, !register, intro)
 }
+const avatarOf = (name) => portrait(me.avatars?.[name] ?? 0)
 function account() {
   if (!me.user) return auth()
+  const current = me.avatars?.[me.user] ?? 0
+  const friends = me.friends.length
+  const games = me.history.length
   modal(
     me.user,
-    `${relic('duo')}<p>${me.friends.length} friends · ${me.history.length} recent online games</p>${small('logout', 'Sign out')}`,
+    `<div class="profile-line">${avatarOf(me.user)}
+      <div><strong>${avatarNames[current]}</strong>
+      <span>${friends} friend${friends === 1 ? '' : 's'} · ${games} recent online game${games === 1 ? '' : 's'}</span></div>
+    </div>
+    <h3 id="avatar-heading">Choose your avatar</h3>
+    <div class="avatar-grid" role="group" aria-labelledby="avatar-heading">
+      ${avatarNames.map((name, id) => `<button data-action="avatar" data-value="${id}" aria-label="${escape(name)}" title="${escape(name)}" aria-pressed="${id === current}">${portrait(id)}</button>`).join('')}
+    </div>
+    <div class="profile-actions">${small('logout', 'Sign out')}${primary('save-avatar', 'Save avatar', current)}</div>`,
   )
+  panel.querySelector('[data-action=save-avatar]').disabled = true
+}
+function selectAvatar(id) {
+  for (const option of panel.querySelectorAll('[data-action=avatar]'))
+    option.setAttribute('aria-pressed', option.dataset.value === id)
+  $('.profile-line .portrait').outerHTML = portrait(Number(id))
+  $('.profile-line strong').textContent = avatarNames[id]
+  const save = panel.querySelector('[data-action=save-avatar]')
+  save.dataset.value = id
+  save.disabled = Number(id) === (me.avatars?.[me.user] ?? 0)
+}
+async function saveAvatar(id) {
+  const user = me.user
+  const options = $('.avatar-grid')
+  options.inert = true
+  try {
+    const { avatar } = await api('avatar', { avatar: Number(id), expectedUser: user })
+    if (user !== me.user) return
+    if (options.isConnected && panel.open) {
+      panel.close()
+      notice('Avatar saved')
+    }
+    me.avatars[me.user] = avatar
+    profile()
+  } finally {
+    options.inert = false
+  }
 }
 function profile() {
   $('#account').ariaLabel = me.user || 'Sign in'
+  $('#account').title = me.user ? 'Profile and avatar' : 'Sign in'
   $('#account').innerHTML = me.user
-    ? `<img src="${sprites.w}" alt=""><span>${me.user}</span>`
+    ? `${avatarOf(me.user)}<span class="username">${me.user}</span>`
     : icon('user') + 'Sign in'
   $('#tabs').innerHTML = Object.entries(tabs)
     .map(([id, [glyph, name]]) =>
@@ -166,7 +212,7 @@ function alerts() {
     me.invites
       .map(
         ({ from, code }) =>
-          `<div class="row"><span>${from} invites you to play.</span>${small('accept', 'Join', code)}${small('decline', 'Decline', code)}</div>`,
+          `<div class="row">${avatarOf(from)}<span>${from} invites you to play.</span>${small('accept', 'Join', code)}${small('decline', 'Decline', code)}</div>`,
       )
       .join('') +
     (me.incoming.length && view === 'play'
@@ -177,14 +223,14 @@ function alerts() {
 function dashboard() {
   const actions = me.active
     ? primary('resume', icon('play') + 'Resume room')
-    : primary('create', icon('plus') + 'Create room') +
+    : primary('queue', icon('swords') + 'Quick match') +
+      button('create', icon('plus') + 'Create room', 'secondary') +
       button('join', icon('join') + 'Join room', 'secondary')
   lobby.innerHTML =
     alerts() +
     `<article class="hero">
-    <div class="eyebrow">${icon('swords')} Online multiplayer</div>
-    <h2>Battle <span>Arena</span></h2>
-    <p>Challenge a friend to power-up chess.</p>
+    <div class="eyebrow">Online ${icon('clock')} 30s turns</div>
+    <h2>Power-up <span>Chess</span></h2>
     <div class="actions">${actions}</div>
     <div class="sparks" aria-hidden="true">${Array.from({ length: 14 }, (_, i) => `<i style="left:${48 + i * 3.6}%;bottom:${(i * 23) % 75}%;animation-delay:-${i * 0.47}s"></i>`).join('')}</div>
   </article>
@@ -209,7 +255,7 @@ function friends() {
     list
       .map(
         (name) =>
-          `<div class="row"><img src="${sprites.b}" class="avatar" alt=""><span>${name}</span>${a ? small(...a, name) : ''}${small(...b, name)}</div>`,
+          `<div class="row">${avatarOf(name)}<span>${name}</span>${a ? small(...a, name) : ''}${small(...b, name)}</div>`,
       )
       .join('')
   page(
@@ -264,6 +310,8 @@ async function refresh() {
   const data = await api(cached.length ? 'me?latest=' + me.user + ':' + cached[0].code : 'me')
   if (data.history === null) data.history = cached
   if (revision !== epoch) return
+  // The avatar picker belongs to the account that opened it.
+  if (me.user !== data.user && panel.querySelector('.avatar-grid')) panel.close()
   const changed = JSON.stringify(me) !== JSON.stringify(data)
   me = data
   if (changed && !room && !lobby.hidden) draw()
@@ -292,9 +340,14 @@ async function connect(route, body) {
   if (revision !== epoch) return
   await load(code)
 }
-async function load(code) {
+async function load(code, onReady) {
   const revision = ++epoch
   const data = await api('game?code=' + encodeURIComponent(code))
+  if (onReady && revision === epoch) {
+    const start = Date.now()
+    await onReady(data)
+    data.now += Date.now() - start
+  }
   if (revision !== epoch) return
   panel.close()
   me.active = code
@@ -329,7 +382,7 @@ async function act(event) {
   }
 }
 async function poll() {
-  if (syncing || sending || document.hidden) return
+  if (syncing || sending || document.hidden || $('#panel[open] .queue')) return
   syncing = true
   const revision = epoch
   try {
@@ -373,6 +426,8 @@ async function copy(value) {
 async function handle(id, value) {
   if (id === 'close') return panel.close()
   if (id === 'account') return account()
+  if (id === 'avatar') return selectAvatar(value)
+  if (id === 'save-avatar') return saveAvatar(value)
   if (id === 'register') return auth(undefined, true)
   if (id === 'logout') {
     await api('logout', {})
@@ -402,6 +457,24 @@ async function handle(id, value) {
     return showReplay(records()[Number(value)], home)
   }
   if (id in tabs) return navigate(id)
+  if (id === 'queue') {
+    if (!me.user)
+      return auth(
+        () => handle('queue'),
+        false,
+        '<p>Quick match pairs you with another player online. The search starts after you sign in.</p>',
+      )
+    if (me.active) return load(me.active)
+    ++epoch
+    try {
+      await quickMatch(me, panel, api, load)
+    } catch (err) {
+      panel.close()
+      refresh().catch(error)
+      throw err
+    }
+    return
+  }
   if (!me.user) return auth(() => handle(id, value))
   if (id === 'resume') return load(me.active)
   if (id === 'create') return connect('create', {})

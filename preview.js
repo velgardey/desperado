@@ -76,6 +76,27 @@ function draw(root, demo, side) {
   }
 }
 
+// Tooltips share the same movement, field overlay and reduced-motion diagram.
+export function slotPreview(root, perk, level, side) {
+  const demo = example(perk.id, level, side)
+  // Crop unused ranks and files in the tiny slot preview. Keep every
+  // participating piece visible, including the holder of Hot Zone.
+  const positions = [demo.from, demo.to, ...demo.extras.map((p) => p.square)]
+  const columns = positions.map((s) => 'abcdefgh'.indexOf(s[0]))
+  const rows = positions.map((s) => 8 - Number(s[1]))
+  const span = (axis) => Math.max(...axis) - Math.min(...axis)
+  const size = Math.min(8, Math.max(5, 3 + span(columns), 3 + span(rows)))
+  function offset(axis) {
+    const start = Math.floor((Math.min(...axis) + Math.max(...axis) + 1 - size) / 2)
+    const clipped = Math.max(0, Math.min(8 - size, start))
+    return (-100 * (side === 'w' ? clipped : 8 - size - clipped)) / 8 + '%'
+  }
+  root.style.width = 800 / size + '%'
+  root.style.transform = `translate(${offset(columns)},${offset(rows)})`
+  draw(root, demo, side)()
+  return demo.from + ' → ' + demo.to
+}
+
 // The preview renders a snapshot and cannot submit a pick.
 export function showPreview(root, perk, { side = 'w', level = 1, live, back } = {}) {
   root.style.setProperty('--tint', color(perk.id))

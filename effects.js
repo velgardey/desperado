@@ -20,7 +20,8 @@ const fx = {
 }
 export function emblem(id) {
   const i = Object.keys(fx).indexOf(id)
-  return `<i class="emblem" aria-hidden="true" style="background-position:${(i % 5) * 25}% ${Math.floor(i / 5) * 50}%"></i>`
+  const position = `${(i % 5) * 25}% ${Math.floor(i / 5) * 50}%`
+  return `<i class="emblem" aria-hidden="true" style="--art:${position};--tint:${color(id)}"></i>`
 }
 export const color = (id) => fx[id][0]
 const reduced = matchMedia('(prefers-reduced-motion:reduce)')

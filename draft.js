@@ -1,5 +1,6 @@
 import { perks } from './engine.js'
 
+export const pickSeconds = 45
 const fields = new Set(perks.filter(perk => perk.field).map(perk => perk.id))
 
 // Give priority to real moves and setup options. A clock-only repeat can still

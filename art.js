@@ -190,6 +190,7 @@ const paths = {
 export const icon = id => `<svg aria-hidden="true" class="icon ${id}" viewBox="0 0 20 20"><path fill="currentColor" fill-rule="evenodd" d="${paths[id]}"/></svg>`
 
 const glyphs = {
+  pencil:'M1 14h2v-2h2v-2h2V8h2V6h2V4h2V2h2V1h2v2h2v3h-2v2h-2v2h-2v2h-2v2H9v2H7v2H1zM3 14v2h3v-2zM12 5l3 3 1-1-3-3z',
   playroom:'M2 5h2V3h12v2h2v3h1v9h-4v-2h-2v-2H7v2H5v2H1V8h1zM5 6v2H3v2h2v2h2v-2h2V8H7V6zM12 9v2h2V9zM15 6v2h2V6z',
   friends:'M5 2h5v2h1v4h-1v2H5V8H4V4h1zM3 11h9v2h2v5H1v-5h2zM13 4h3v1h1v4h-1v1h-3zM14 11h3v1h2v5h-3v-4h-2z',
   history:'M7 1h7v1h2v2h2v2h1v8h-1v2h-2v2h-2v1H6v-1H4v-2H2v-3h2v2h2v1h2v1h5v-1h2v-2h2V7h-1V5h-2V4h-2V3H8v1H6v2H4v1h3v2H0V2h2v3h1V4h1V2h3zM9 5h2v5h3v2H9z',

@@ -1,0 +1,49 @@
+.portrait {
+  display: inline-block;
+  width: 36px;
+  flex: none;
+  aspect-ratio: 1;
+  background: #30254b url(/avatars.webp) no-repeat;
+  background-size: 400% 300%;
+  image-rendering: pixelated;
+  vertical-align: middle;
+  clip-path: polygon(
+    0 8%,
+    8% 8%,
+    8% 0,
+    92% 0,
+    92% 8%,
+    100% 8%,
+    100% 92%,
+    92% 92%,
+    92% 100%,
+    8% 100%,
+    8% 92%,
+    0 92%
+  );
+}
+.player .avatar > :is(img, .portrait) {
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+.player .avatar {
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  position: relative;
+}
+.lead {
+  position: absolute;
+  right: -4px;
+  bottom: -3px;
+  padding: 1px 4px;
+  line-height: 1.05;
+  font-size: clamp(11px, 2.5cqw, 14px);
+  font-weight: 700;
+  background: #17122c;
+  color: #75f3d3;
+  border: 1px solid #407c78;
+  border-radius: 3px;
+}

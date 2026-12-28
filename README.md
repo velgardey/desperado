@@ -2,26 +2,34 @@
 
 [Deploy on Render with Neon](DEPLOY.md) · [Render Blueprint](render.yaml)
 
-Mobile-first chess for two players. Play on one device or challenge a friend online.
+Mobile-first chess for two players. Play on one device, challenge a friend or find an online opponent.
 Checkmate wins. Castling, promotion, en passant, stalemate and automatic draw rules apply.
 
 ## Play together
 
 - **Local play** — Tap a piece and a marked square, or drag. Flip the board to change seats. Pause to see moves or restart. Reloading ends an unfinished local match.
-- **Online** — Open the same server on both devices. Each player needs a separate account. Select **Create room**. Share the link or the 12-character code. The guest selects **Join room**. The host plays White. The clock starts when Black joins.
+- **Quick match** — Sign in and select **Quick match**. Stay on the search screen. The server pairs two waiting players, assigns colors at random and starts the clock. Select **Cancel search** to leave. If pairing already happened, the board opens. Unmatched entries expire after 12 seconds without contact.
+- **Profile** — Select your account, choose one of 12 pixel portraits, then select **Save avatar**. Friends and opponents can see your choice.
+- **Room codes** — Open the same server on both devices. Each player needs a separate account. Select **Create room**. Share the link or the 12-character code. The guest selects **Join room**. The host plays White. The clock starts when Black joins.
 - **Friends** — Add a player by username. After acceptance, select **Challenge** for a private room. Only that friend can join. An open room accepts anyone with the code.
 - **Reconnect** — Sign in and select **Resume room**. Each account can have one active room. Online clocks run while disconnected. Use the match menu to resign.
 - **History** — Select a result to step through moves, explosions and upgrades. The dashboard shows up to 30 recent online games per account and 30 local games per browser. Online statistics cover those recent online games. Local records are shared on the device.
+
+## Board controls
+
+Red brackets mark captures, including the empty landing square for en passant. Dots show ordinary moves and diamonds show power moves. A plus on a portrait shows the material lead. Pawns count as one, knights and bishops as three, rooks as five and queens as nine. Powers have no material value.
+
+Select the pencil to mark squares by tapping or draw arrows by dragging. On desktop you can also use the right mouse button. Repeat a mark to remove it. Select the pencil again or press Escape to clear all marks. The clock keeps running. Marks stay on this device.
 
 ## Rules
 
 After a capture, the player who lost a piece chooses one of three random upgrades. Offers favor powers for pieces you still have. They mix powers and fields when possible. Each card shows the new legal moves and extra seconds you get this turn. A warning identifies picks that end the game. Picks stay active for that side. An effect stops appearing at level three.
 
-Use **Preview** on a card to see a new legal move on your board. If the pick adds no move now, **Example only** shows a sample position. Both use the offered level. Select **Back to choices** or press Escape to return without picking. The online timer continues during a preview. In **Power-ups**, change the level to compare moves. Select **Replay** to watch again.
+Use **Preview** on a card to see a new legal move on your board. If the pick adds no move now, **Example only** shows a sample position. Both use the offered level. Select **Back to choices** or press Escape to return without picking. The choice timer continues during a preview and while you inspect the board. In **Power-ups**, change the level to compare moves. Select **Replay** to watch again.
 
-The captured piece breaks apart before the choices appear. Enable reduced motion in your system settings to skip this animation. Select **View board** to check the position. Reopen the same cards with **Pick power-up**. Local play pauses during a pick. Online, the server saves the offer and selects the first card after 45 seconds. If a new offer includes a way to avoid mate or a forced draw, the server puts a safe pick first. Reconnecting keeps the same cards and deadline.
+The captured piece breaks apart before the choices appear. Enable reduced motion in your system settings to skip this animation. Select **View board** to check the position. Reopen the same cards with **Pick power-up**. Both modes give you a separate 45-second choice clock. At zero, the game selects the first card and starts the turn clock. If a new offer includes a way to avoid mate or a forced draw, the game puts a safe pick first. Reconnecting online keeps the same cards and deadline.
 
-Hover, focus or tap a slot to read its effect and level. The board highlights matching pieces or field squares. View the field status to see if you hold its time bonus. Each player can collect all 15 effects. The row expands on desktop. Use the mouse wheel, arrow buttons or a swipe to see more slots. Select the power count for the full list and combo tips. Search the Power-ups page by name or piece. In a replay, use the left and right arrow keys to step through events. The browser saves your sound setting.
+Hover, focus or tap a slot to read its effect and watch an example at the current level. The board highlights matching pieces or field squares. View the field status to see if you hold its time bonus. Each player can collect all 15 effects. The row expands on desktop. Use the mouse wheel, arrow buttons or a swipe to see more slots. Select the power count for the full list and combo tips. Search the Power-ups page by name or piece. In a replay, use the left and right arrow keys to step through events. The browser saves your sound setting.
 
 An upgrade adds movement options. Extra moves need an empty destination and cannot capture. They never change attack squares. Only a normal move can promote a pawn. Check still requires a legal reply. If an upgrade can save the king after a capture, the player can pick it before mate is final.
 

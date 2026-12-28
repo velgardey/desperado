@@ -6,10 +6,11 @@ import { extname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { Game } from './engine.js'
-import { legacyOffer, rollOffer } from './draft.js'
+import { legacyOffer, rollOffer, pickSeconds } from './draft.js'
 
 const deriveKey = promisify(scrypt)
 const sessionSeconds = 30 * 86400
+const queueLifetime = 12000
 const digest = (token) => createHash('sha256').update(token).digest()
 const same = (a, b) => a && b && a.toLowerCase() === b.toLowerCase()
 const validName = (name) => typeof name === 'string' && /^[A-Za-z0-9_]{3,20}$/.test(name)
@@ -156,7 +157,44 @@ export async function createApi(options = {}) {
   }
 
   const active = (sql, user) =>
-    sql.one('SELECT code FROM matches WHERE ended IS NULL AND (w = ? OR b = ?)', user, user)
+    sql.one('SELECT code, b FROM matches WHERE ended IS NULL AND (w = ? OR b = ?)', user, user)
+
+  // Lobby writes run under the same transaction lock as room creation and
+  // joining. A cancel racing a pairing must return the game if pairing won.
+  async function matchmaking(sql, { user, expires }, cancel) {
+    const now = Date.now()
+    await sql.run('DELETE FROM matchmaking WHERE expires <= ?', now)
+    // Deliver the pairing once, even if the opponent already resigned before
+    // the waiting player's next poll. Further retries use the active room.
+    const queued = await sql.one('DELETE FROM matchmaking WHERE name = ? RETURNING code', user)
+    if (queued?.code) return queued
+    const room = await active(sql, user)
+    if (room?.b) return { code: room.code }
+    if (cancel) return { code: null }
+    check(!room, 'Finish your current game first.', 409)
+    const other = await sql.one(
+      `SELECT name FROM matchmaking q WHERE q.code IS NULL AND NOT EXISTS (
+         SELECT 1 FROM matches WHERE ended IS NULL AND (w = q.name OR b = q.name)
+       ) ORDER BY expires LIMIT 1`,
+    )
+    if (!other) {
+      const until = Math.min(expires, now + queueLifetime)
+      await sql.run('INSERT INTO matchmaking (name, expires) VALUES (?, ?)', user, until)
+      return { code: null }
+    }
+    const [w, b] = randomInt(2) ? [user, other.name] : [other.name, user]
+    const code = newCode()
+    const deadline = now + new Game().seconds * 1000
+    await sql.run(
+      'UPDATE matchmaking SET code = ?, expires = ? WHERE name = ?',
+      code,
+      now + queueLifetime,
+      other.name,
+    )
+    await sql.run('INSERT INTO matches (code, w, b, deadline) VALUES (?, ?, ?, ?)', code, w, b, deadline)
+    return { code, deadline }
+  }
+
   // Avoid sending up to 30 full replays on every lobby poll.
   async function recentGames(sql, user, known) {
     const recent = 'FROM matches WHERE ended IS NOT NULL AND (w = ? OR b = ?) ORDER BY ended DESC, rowid DESC'
@@ -184,6 +222,13 @@ export async function createApi(options = {}) {
     }
     data.active = room?.code || null
     data.invites = invites
+    const names = [user, ...data.friends, ...data.incoming, ...data.outgoing, ...invites.map((i) => i.from)]
+    const avatars = await sql.all(
+      `SELECT name, COALESCE(avatar, 0) AS avatar FROM users LEFT JOIN avatars USING (name)
+       WHERE name IN (${names.map(() => '?').join(',')})`,
+      ...names,
+    )
+    data.avatars = Object.fromEntries(avatars.map(({ name, avatar }) => [name, avatar]))
     data.history = history && history.map((row) => ({ ...row, events: JSON.parse(row.events) }))
     return data
   }
@@ -216,7 +261,7 @@ export async function createApi(options = {}) {
     if (event.type === 'move' && game.pending) event.offer = rollOffer(game, options.random)
     match.events.push(event)
     match.result = game.result
-    match.deadline = game.result ? null : at + (game.pending ? 45 : game.seconds) * 1000
+    match.deadline = game.result ? null : at + (game.pending ? pickSeconds : game.seconds) * 1000
     match.ended = game.result ? at : null
   }
   function save(sql, match) {
@@ -290,9 +335,24 @@ export async function createApi(options = {}) {
     throw err
   }
 
-  async function route(sql, path, user, body) {
+  async function route(sql, path, session, body) {
+    const user = session?.user || null
     if (path === '/me') return dashboard(sql, user, body.latest)
     check(user, 'Sign in to play.', 401)
+    if (body.expectedUser !== undefined)
+      check(body.expectedUser === user, 'Your account changed. Refresh and try again.', 409)
+    if (path === '/avatar') {
+      const { avatar } = body
+      check(Number.isInteger(avatar) && avatar >= 0 && avatar <= 11, 'Choose a valid profile picture.')
+      await sql.run(
+        `INSERT INTO avatars (name, avatar) VALUES (?, ?)
+         ON CONFLICT (name) DO UPDATE SET avatar = excluded.avatar`,
+        user,
+        avatar,
+      )
+      return { avatar }
+    }
+    if (path === '/queue' || path === '/unqueue') return matchmaking(sql, session, path === '/unqueue')
     if (path === '/friend' || path === '/remove') {
       const other = await findUser(sql, body.name, user)
       const row = await friendship(sql, user, other)
@@ -321,6 +381,7 @@ export async function createApi(options = {}) {
         check((await friendship(sql, user, friend))?.accepted, 'Choose an accepted friend.', 403)
       }
       const code = newCode()
+      await sql.run('DELETE FROM matchmaking WHERE name = ?', user)
       await sql.run('INSERT INTO matches (code, w, friend) VALUES (?, ?, ?)', code, user, friend)
       return { code }
     }
@@ -329,15 +390,14 @@ export async function createApi(options = {}) {
     // Match logs are append-only. Polls with the current version only need
     // the players, result and clock. Mutations always load and lock the log.
     const poll = path === '/game' && /^\d{1,8}$/.test(body.version)
-    const match = poll
-      ? await sql.one(
-          `SELECT code,w,b,friend,deadline,result,
-          CASE WHEN ${sql.eventCount} = ? THEN NULL ELSE events END AS events
-          FROM matches WHERE code = ?`,
-          Number(body.version),
-          code,
-        )
-      : await sql.one('SELECT * FROM matches WHERE code = ?' + (path === '/game' ? '' : sql.lock), code)
+    const events = poll ? `CASE WHEN ${sql.eventCount} = ? THEN NULL ELSE events END` : 'events'
+    const match = await sql.one(
+      `SELECT code,w,b,friend,deadline,result,${events} AS events,
+         (SELECT avatar FROM avatars WHERE name = w) AS white_avatar,
+         (SELECT avatar FROM avatars WHERE name = b) AS black_avatar
+       FROM matches WHERE code = ?${path === '/game' ? '' : sql.lock}`,
+      ...(poll ? [Number(body.version), code] : [code]),
+    )
     const now = Date.now()
     check(match, 'Room not found.', 404)
     if (path === '/join') {
@@ -345,6 +405,7 @@ export async function createApi(options = {}) {
       check(!match.b, 'This room is full.', 409)
       check(!(await active(sql, user)), 'Finish your current game first.', 409)
       const deadline = now + new Game().seconds * 1000
+      await sql.run('DELETE FROM matchmaking WHERE name = ?', user)
       await sql.run('UPDATE matches SET b = ?, deadline = ? WHERE code = ?', user, deadline, code)
       return { code, deadline }
     }
@@ -372,6 +433,9 @@ export async function createApi(options = {}) {
       code,
       w: match.w,
       b: match.b,
+      avatars: match.b
+        ? { [match.w]: match.white_avatar ?? 0, [match.b]: match.black_avatar ?? 0 }
+        : undefined,
       events: match.events,
       deadline: match.deadline,
       now,
@@ -394,6 +458,9 @@ export async function createApi(options = {}) {
             '/register',
             '/login',
             '/logout',
+            '/avatar',
+            '/queue',
+            '/unqueue',
             '/friend',
             '/remove',
             '/create',
@@ -425,7 +492,14 @@ export async function createApi(options = {}) {
       if (path === '/register' || path === '/login') {
         data = await authenticate(req, res, path, body)
       } else if (path === '/logout') {
-        await db.write((sql) => sql.run('DELETE FROM sessions WHERE digest = ?', key))
+        await db.write(async (sql) => {
+          await sql.run(
+            'DELETE FROM matchmaking WHERE name = (SELECT "user" FROM sessions WHERE digest = ? AND expires > ?)',
+            key,
+            Date.now(),
+          )
+          await sql.run('DELETE FROM sessions WHERE digest = ?', key)
+        }, true)
         res.setHeader('Set-Cookie', cookie(req, ''))
         data = { ok: true }
       } else {
@@ -434,8 +508,8 @@ export async function createApi(options = {}) {
         const run = async (sql) => {
           const row =
             session &&
-            (await sql.one('SELECT "user" FROM sessions WHERE digest = ? AND expires > ?', key, Date.now()))
-          return route(sql, path, row?.user || null, body)
+            (await sql.one('SELECT "user", expires FROM sessions WHERE digest = ? AND expires > ?', key, Date.now()))
+          return route(sql, path, row, body)
         }
         data = get ? await db.read(run) : await db.write(run, path !== '/act')
         if (data.overdue) {
@@ -444,7 +518,7 @@ export async function createApi(options = {}) {
         }
         arm(data.deadline)
         check(!data.expired, 'Time expired. Refresh the board.', 409)
-        if (path === '/join') data = { code: data.code }
+        if (path === '/join' || path === '/queue') data = { code: data.code }
       }
       res.end(JSON.stringify(data))
     } catch (error) {

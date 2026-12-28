@@ -230,14 +230,53 @@ dialog .switch {
 .power:nth-child(3n) .artwell:before {
   background-position: 100% 28%;
 }
-.artwell .emblem {
-  border-radius: 50%;
-  background-color: #0d0a23;
+/* Use the same stepped silhouette for the metal rim and its inset artwork. */
+.emblem {
+  --edge: var(--tint);
+  --cut: polygon(
+    8% 0, 64% 0, 64% 4%, 72% 4%, 72% 0, 92% 0, 92% 4%, 96% 4%, 96% 8%,
+    100% 8%, 100% 68%, 96% 68%, 96% 72%, 100% 72%, 100% 92%, 96% 92%,
+    96% 96%, 92% 96%, 92% 100%, 32% 100%, 32% 96%, 28% 96%, 28% 100%,
+    8% 100%, 8% 96%, 4% 96%, 4% 92%, 0 92%, 0 40%, 4% 40%, 4% 32%, 0 32%,
+    0 8%, 4% 8%, 4% 4%, 8% 4%
+  );
+  --shine: color-mix(in srgb, var(--edge) 45%, white);
+  --shade: color-mix(in srgb, var(--edge) 56%, #21112f);
+  position: relative;
   mix-blend-mode: normal;
-  box-shadow:
-    0 0 0 3px #17132c,
-    0 0 0 4px var(--tint),
-    0 0 20px #180726;
+  background: none;
+  filter: drop-shadow(0 2px #110922) drop-shadow(0 0 3px #110922);
+}
+.emblem::before,
+.emblem::after {
+  content: '';
+  position: absolute;
+  clip-path: var(--cut);
+}
+.emblem::before {
+  inset: 0;
+  background: linear-gradient(135deg,
+    var(--shine) 15%, white 15% 20%, var(--edge) 20% 46%, var(--shine) 46% 52%,
+    var(--edge) 52% 74%, var(--shade) 74% 84%, var(--edge) 84% 89%, var(--shade) 89%);
+}
+.emblem::after {
+  inset: 4%;
+  background: #08061b url(/powers.webp) var(--art)/500% 300%;
+}
+.demo-top .demo-icon,
+button.slot {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  border-radius: 2px;
+}
+.demo-top .demo-icon > .emblem,
+.slot .emblem {
+  width: 100%;
+}
+.cast .emblem {
+  border-radius: 0;
+  background: none;
 }
 .power:hover .emblem {
   animation: levitate 1.9s ease-in-out infinite;
@@ -341,11 +380,6 @@ dialog .switch {
   display: flex;
   justify-content: center;
   align-items: center;
-}
-.slot .emblem {
-  width: 90%;
-  mix-blend-mode: normal;
-  border-radius: 3px;
 }
 .vacant .icon {
   color: #31294d;
@@ -541,14 +575,8 @@ dialog .switch {
   width: 100%;
 }
 .vignette .emblem {
-  border-radius: 50%;
-  width: 100px;
-  background-color: #0d071f;
-  mix-blend-mode: normal;
-  box-shadow:
-    0 0 0 4px #1a1232,
-    0 0 0 6px var(--accent),
-    0 0 28px 4px #090424;
+  --edge: var(--accent);
+  width: 106px;
   animation: levitate 3.4s calc(-0.9s * var(--i)) ease-in-out infinite;
 }
 .details {
@@ -723,9 +751,6 @@ dialog.draft .view-board {
   .vignette .emblem {
     width: 72%;
     max-width: 80px;
-    box-shadow:
-      0 0 0 2px #18122c,
-      0 0 0 3px var(--accent);
   }
   .details {
     padding: 10px 9px 10px 3px;

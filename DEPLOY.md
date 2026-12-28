@@ -1,6 +1,6 @@
 # Deploy Blitzbreak on Render and Neon
 
-Use one Render web service for the web client and API. Use a dedicated Neon PostgreSQL database for players, sessions, friends, rooms, match events and deadlines. The service creates its schema on startup. No Render disk or separate static site is required.
+Use one Render web service for the web client and API. Use a dedicated Neon PostgreSQL database for players, profile portraits, matchmaking, sessions, friends, rooms, match events and deadlines. The service creates its schema on startup. No Render disk or separate static site is required.
 
 ## 1. Create the database
 

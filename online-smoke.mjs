@@ -47,6 +47,13 @@ async function player(name) {
 }
 try {
   const [a, b] = await Promise.all([player('Nova' + suffix), player('Celeste' + suffix)])
+  await a.tap('#account')
+  assert.equal(await a.el('.avatar-grid button').count(), 12)
+  await a.tap('[data-action=avatar][data-value="7"]')
+  await a.action('save-avatar')
+  await a.el('#account [data-portrait="7"]').waitFor()
+  await a.page.reload()
+  await a.el('#account [data-portrait="7"]').waitFor()
   await a.tap('#tabs [data-action="friends"]')
   await a.action('add')
   await a.el('[name="name"]').fill('Celeste' + suffix)
@@ -55,6 +62,7 @@ try {
   await b.action('friend')
   await a.action('challenge')
   await b.action('accept')
+  await b.el('#w [data-portrait="7"]').waitFor()
   await a.move('e2', 'e4')
   await b.move('d7', 'd5')
   await b.page.evaluate(() => {
@@ -190,9 +198,44 @@ try {
     await a.el('#panel').waitFor({ state: 'hidden' })
     await a.page.waitForFunction(() => !document.documentElement.dataset.cardTurn)
   }
+  // Enter the public queue, leave it, then match two accounts without a room code.
+  await a.tap('#tabs [data-action=play]')
+  await b.tap('#match .primary')
+  await a.action('queue')
+  await a.el('#panel .queue').waitFor()
+  await a.action('unqueue')
+  await a.el('#panel').waitFor({ state: 'hidden' })
+  // Simulate a lost response after the server already accepted the search.
+  await a.page.route(
+    '**/api/queue',
+    async (route) => {
+      await route.fetch()
+      await route.abort()
+    },
+    { times: 1 },
+  )
+  const cleanup = a.page.waitForResponse('**/api/unqueue')
+  await a.action('queue')
+  assert.deepEqual(await (await cleanup).json(), { code: null })
+  await a.el('#panel').waitFor({ state: 'hidden' })
+  await Promise.all([a.action('queue'), b.action('queue')])
+  for (const player of [a, b]) {
+    await player.el('.player .portrait[data-portrait="7"]').waitFor()
+    assert.equal(await player.el('.cell img').count(), 32)
+  }
+  const whiteName = await a.el('#w .name').innerText()
+  assert.equal(await b.el('#w .name').innerText(), whiteName)
+  const [white, black] = whiteName === 'Nova' + suffix ? [a, b] : [b, a]
+  await white.move('e2', 'e4')
+  await black.page.getByText('Your turn', { exact: true }).waitFor()
+  assert.equal(await black.el('[data-square="e4"]').getAttribute('aria-label'), 'e4 White pawn')
+  await black.tap('[aria-label="Match menu"]')
+  await black.tap('#match button.small:not(.close)')
+  await black.tap('#match .primary')
+  await white.page.getByText('White wins by resignation').waitFor()
   assert.deepEqual(errors, [])
   console.log(
-    'Two accounts, friends, invite, online draft, reconnect, saved choices, resignation, login, replay and all 15 previews passed.',
+    'Quick match, cancel, avatars, two accounts, friends, invite, online draft, reconnect, saved choices, resignation, login, replay and all 15 previews passed.',
   )
 } catch (error) {
   for (const context of browser.contexts())
